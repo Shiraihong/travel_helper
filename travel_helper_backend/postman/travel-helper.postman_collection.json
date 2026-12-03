@@ -1,0 +1,161 @@
+{
+  "info": {
+    "name": "Travel Helper · 用户偏好 & 聊天",
+    "description": "本地 H2 版接口测试。先设置变量 baseUrl（默认 http://localhost:8080）、userId（默认 dev-user）、conversationId。\n\n注意：\n- 偏好更新推荐用 PATCH；POST 是等价的别名，方便只支持 POST 的客户端。\n- userId 参数仅在 travel-helper.auth.allow-user-id-param=true 时生效（当前开发配置为 true）。\n- 收藏里的请求按顺序执行，即可看到「创建 → 局部更新 → 读取 → 删除」的完整效果。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "userId", "value": "dev-user" },
+    { "key": "conversationId", "value": "session-A" }
+  ],
+  "item": [
+    {
+      "name": "01 读取偏好（空视图）",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/preferences?userId={{userId}}",
+        "description": "用户还没有偏好记录时返回空视图（不是 404）。"
+      },
+      "response": []
+    },
+    {
+      "name": "02 创建/合并偏好（POST）",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"departureCity\": \"北京\",\n  \"pace\": \"RELAXED\",\n  \"companionType\": \"FAMILY\",\n  \"adultCount\": 2,\n  \"childCount\": 1,\n  \"budgetLevel\": \"COMFORT\",\n  \"budgetNote\": \"不含机票\",\n  \"interests\": [\"美食\", \"博物馆\"],\n  \"dietary\": [\"不吃辣\"]\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
+        "description": "POST 是 PATCH 的别名。没有记录会创建，有记录只覆盖请求体里出现的字段。"
+      },
+      "response": []
+    },
+    {
+      "name": "03 创建/合并偏好（PATCH，推荐）",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"departureCity\": \"北京\",\n  \"pace\": \"BALANCED\",\n  \"budgetLevel\": \"COMFORT\",\n  \"interests\": [\"美食\", \"博物馆\"],\n  \"dietary\": [\"不吃辣\"]\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
+        "description": "语义最准确的写法：部分更新。"
+      },
+      "response": []
+    },
+    {
+      "name": "04 只改预算（其他字段保留）",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"budgetLevel\": \"LUXURY\"\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
+        "description": "验证合并语义：出发地、兴趣、忌口等没传的字段必须保持原值。"
+      },
+      "response": []
+    },
+    {
+      "name": "05 清空标量字段（clearFields）",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"clearFields\": [\"pace\", \"budget\"]\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
+        "description": "null 表示不改；要清空标量用 clearFields。支持 departureCity / pace / companion / budget。"
+      },
+      "response": []
+    },
+    {
+      "name": "06 清空兴趣和忌口（传空数组）",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"interests\": [],\n  \"dietary\": []\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
+        "description": "多值字段三态：不传 = 不改；[] = 清空；[a,b] = 整体替换。"
+      },
+      "response": []
+    },
+    {
+      "name": "07 删除偏好",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": "{{baseUrl}}/api/preferences?userId={{userId}}",
+        "description": "清空该用户的全部偏好，返回 204。"
+      },
+      "response": []
+    },
+    {
+      "name": "08 聊天（自动注入已保存偏好）",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=帮我规划北京3天行程&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}",
+        "description": "先把 02/03 跑一遍，再跑这个：Prompt 的「已保存的用户偏好」里会带上出发地、预算、兴趣等。"
+      },
+      "response": []
+    },
+    {
+      "name": "09 聊天（临时偏好覆盖，prefs）",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=帮我规划行程&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}&prefs=出发地上海,3天,预算舒适,2个大人1个小孩,喜欢美食",
+        "description": "本次请求的 prefs 优先于库里保存的偏好，但不会写回库。"
+      },
+      "response": []
+    },
+    {
+      "name": "10 聊天（模拟另一个用户）",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=我叫小明，喜欢火锅&role=travel-advisor&userId=alice&conversationId=alice-session-1",
+        "description": "用 userId=alice 模拟另一用户；验证偏好与会话互相隔离。仅开发期生效（allow-user-id-param=true）。"
+      },
+      "response": []
+    },
+    {
+      "name": "11 流式聊天（SSE）",
+      "request": {
+        "method": "GET",
+        "header": [
+          { "key": "Accept", "value": "text/event-stream" }
+        ],
+        "url": "{{baseUrl}}/api/chat/stream?message=介绍大阪3天行程&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}",
+        "description": "Postman 15+ 可以直接查看 SSE 流；旧版本可能只显示等全部结束。"
+      },
+      "response": []
+    }
+  ]
+}

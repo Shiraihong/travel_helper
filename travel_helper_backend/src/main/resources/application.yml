@@ -15,19 +15,32 @@ spring:
     hibernate:
       ddl-auto: update
 
+  # H2 Web 控制台（仅本地开发用）：启动后打开 http://localhost:8080/h2-console
+  # JDBC URL: jdbc:h2:file:./data/travelhelper
+  # User / Password 都留空（本项目的库是用空用户名建的）
+  # 注意：无认证环境下控制台等于数据库管理员权限，生产必须 enabled: false。
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+      settings:
+        web-allow-others: false
+        trace: false
+
   ai:
     openai:
-      # 火山方舟 API Key
-      api-key: ${ARK_API_KEY}
+      # OpenCode Go 的 API Key（在 OpenCode Console 创建）
+      api-key: ${OPENCODE_API_KEY}
 
-      # 火山方舟标准 OpenAI 兼容端点；Coding Plan 请换成 https://ark.cn-beijing.volces.com/api/coding/v3
-      base-url: https://ark.cn-beijing.volces.com/api/v3
+      # OpenCode Go 的 OpenAI 兼容入口；完整地址 = base-url + completions-path
+      # https://opencode.ai/inference/go/openai/v1/chat/completions
+      base-url: https://opencode.ai/inference/go/openai
 
       chat:
-        # 关键：覆盖 Spring AI 默认的 /v1/chat/completions，火山方舟的正确路径是 /chat/completions
-        completions-path: /chat/completions
+        # OpenCode Go 走标准的 /v1/chat/completions
+        completions-path: /v1/chat/completions
         options:
-          model: deepseek-v4-1-flash-260910
+          model: deepseek-v4.1-flash
 
     chat:
       memory:
@@ -50,6 +63,11 @@ travel-helper:
   auth:
     dev-user-id: dev-user
     allow-user-id-param: true
+
+  # 聊天网关的传输层开关：OpenCode Go 的 Go 通道需要 x-opencode-session。
+  chat:
+    session-header-enabled: true
+    session-header-name: x-opencode-session
 
   roles:
     travel-advisor: |

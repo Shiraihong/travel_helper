@@ -15,6 +15,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 
+import org.hibernate.annotations.Comment;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -35,46 +36,57 @@ import java.util.Set;
  * </ul>
  */
 @Entity
+@Comment("用户偏好：一个用户一行，跨会话共享")
 @Table(name = "user_preference",
         uniqueConstraints = @UniqueConstraint(
                 name = "uk_user_preference_user", columnNames = "user_id"))
 public class UserPreference {
 
+    @Comment("主键")
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     /** 认证主体的稳定标识（如 JWT 的 sub）。 */
+    @Comment("用户标识：认证主体的 sub，跨会话不变")
     @Column(name = "user_id", nullable = false, length = 128)
     private String userId;
 
+    @Comment("出发地城市；NULL 表示用户没说过")
     @Column(name = "departure_city", length = 64)
     private String departureCity;
 
+    @Comment("行程节奏：RELAXED 轻松 / BALANCED 适中 / PACKED 紧凑")
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "pace", length = 16)
     private TravelPace pace;
 
+    @Comment("同行人类型：SOLO 独自 / COUPLE 情侣 / FAMILY 家庭 / FRIENDS 朋友 / COLLEAGUES 同事")
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "companion_type", length = 16)
     private CompanionType companionType;
 
+    @Comment("同行成人数")
     @Column(name = "adult_count")
     private Integer adultCount;
 
+    @Comment("同行儿童数")
     @Column(name = "child_count")
     private Integer childCount;
 
+    @Comment("预算档位：ECONOMY 经济 / COMFORT 舒适 / LUXURY 奢华")
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "budget_level", length = 16)
     private BudgetLevel budgetLevel;
 
+    @Comment("预算补充说明，如「不含机票」「人均 3000」")
     @Column(name = "budget_note", length = 200)
     private String budgetNote;
 
+    @Comment("用户兴趣标签（多值）")
     @ElementCollection
     @CollectionTable(name = "user_preference_interest",
             joinColumns = @JoinColumn(name = "preference_id"),
@@ -83,6 +95,7 @@ public class UserPreference {
     @Column(name = "interest", nullable = false, length = 32)
     private Set<String> interests = new LinkedHashSet<>();
 
+    @Comment("用户忌口 / 饮食限制（多值）")
     @ElementCollection
     @CollectionTable(name = "user_preference_dietary",
             joinColumns = @JoinColumn(name = "preference_id"),
@@ -92,16 +105,20 @@ public class UserPreference {
     private Set<String> dietaryRestrictions = new LinkedHashSet<>();
 
     /** 最后在哪个会话里更新，仅用于排查问题。 */
+    @Comment("最后一次更新偏好的会话 ID，仅用于溯源")
     @Column(name = "last_conversation_id", length = 128)
     private String lastConversationId;
 
+    @Comment("乐观锁版本号")
     @Version
     @Column(name = "version", nullable = false)
     private long version;
 
+    @Comment("创建时间")
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @Comment("最后更新时间")
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 

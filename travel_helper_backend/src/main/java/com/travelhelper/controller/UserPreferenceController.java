@@ -10,9 +10,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,7 +22,8 @@ import org.springframework.web.bind.annotation.RestController;
  *
  * <pre>
  * GET    /api/preferences                        读取（没有记录时返回空视图）
- * PATCH  /api/preferences?conversationId=...     合并更新
+ * PATCH  /api/preferences?conversationId=...     合并更新（推荐）
+ * POST   /api/preferences?conversationId=...     同上，给只支持 POST 的客户端做别名
  * DELETE /api/preferences                        清空
  * </pre>
  *
@@ -48,7 +49,12 @@ public class UserPreferenceController {
         return service.findView(resolved).orElseGet(() -> UserPreferenceView.empty(resolved));
     }
 
-    @PatchMapping(consumes = MediaType.APPLICATION_JSON_VALUE,
+    /**
+     * PATCH 是规范的「部分更新」；POST 是给只支持 POST 的客户端（如部分 Postman 用法）留的别名，
+     * 两者行为完全一致：只写请求体里出现的字段，没有记录时自动创建。
+     */
+    @RequestMapping(method = {RequestMethod.PATCH, RequestMethod.POST},
+            consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     public UserPreferenceView patch(Principal principal,
                                     @RequestParam(required = false) String userId,

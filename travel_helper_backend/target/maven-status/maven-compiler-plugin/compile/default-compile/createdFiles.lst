@@ -2,6 +2,7 @@ com\travelhelper\preference\UserPreferenceRepository.class
 com\travelhelper\config\ChatMemoryProperties.class
 com\travelhelper\preference\UserIdentityResolver.class
 com\travelhelper\memory\ChatMemoryCleanupService.class
+com\travelhelper\config\ChatSessionProperties.class
 com\travelhelper\config\ChatMemoryConfig.class
 com\travelhelper\preference\TravelPace.class
 com\travelhelper\tools\WebSearchTools$TavilyResult.class

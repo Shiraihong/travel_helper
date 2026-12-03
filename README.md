@@ -1,6 +1,6 @@
 # Travel Helper · 旅行助手后端
 
-一个基于 **Spring Boot 3 + Spring AI** 的智能旅行助手后端，接入大语言模型（DeepSeek），提供行程规划、美食推荐、翻译等能力。
+一个基于 **Spring Boot 3 + Spring AI** 的智能旅行助手后端，接入大语言模型（OpenCode Go / DeepSeek V4.1 Flash），提供行程规划、美食推荐、翻译等能力。
 
 ---
 
@@ -24,7 +24,7 @@ Travel Helper 是一个智能旅行助手后端服务。它通过 Spring AI 的 
 | 框架 | Spring Boot | 3.5.15 |
 | AI 框架 | Spring AI | 1.1.8 |
 | 模型接入 | spring-ai-starter-model-openai（兼容 OpenAI 协议） | 1.1.8 |
-| 大模型 | DeepSeek（火山方舟 OpenAI 兼容端点） | - |
+| 大模型 | DeepSeek V4.1 Flash（OpenCode Go，OpenAI 兼容端点） | - |
 | 构建工具 | Maven | 3.9+ |
 | 测试 | JUnit 5 + Mockito + Spring Test + MockMvc + AssertJ | - |
 
@@ -47,7 +47,7 @@ flowchart LR
         Props[ChatProperties<br/>roles 配置]
     end
 
-    LLM[(DeepSeek 大模型<br/>火山方舟 OpenAI 兼容接口)]
+    LLM[(OpenCode Go<br/>DeepSeek V4.1 Flash)]
 
     FE -->|HTTP GET| Ctrl
     Props -->|role -> system prompt| Ctrl
@@ -69,13 +69,13 @@ sequenceDiagram
     participant Ctrl as ChatController
     participant CC as ChatClient
     participant M as ChatModel
-    participant L as DeepSeek
+    participant L as OpenCode Go
 
     C->>Ctrl: GET /api/chat?message=&role=&prefs=
     Ctrl->>Ctrl: 根据 role 取 system prompt，用 PromptTemplate 组装 user 消息
     Ctrl->>CC: prompt().user(...).call().content()
     CC->>M: call(Prompt)
-    M->>L: OpenAI 兼容 HTTP 请求
+    M->>L: OpenAI 兼容请求 + x-opencode-session
     L-->>M: ChatResponse
     M-->>CC: ChatResponse
     CC-->>Ctrl: 文本内容
@@ -90,7 +90,7 @@ sequenceDiagram
 
 - **JDK 21**（必须；Spring Boot 3.5 / Java 文本块等语法要求 21，JDK 8 会编译失败）
 - Maven 3.9+
-- 一个可用的火山方舟 / DeepSeek API Key
+- 一个可用的 OpenCode Go API Key
 
 > **注意**：如果在 IDEA 中构建时报「`unclosed string literal`」「`source 8 不支持文本块`」之类的错误，通常是 Maven Runner 用了 JDK 8。请在
 > `Settings → Build → Build Tools → Maven → Runner` 选择 JDK 21，并确认 `Project SDK` 也是 21。
@@ -99,11 +99,11 @@ sequenceDiagram
 
 ```bash
 # 1. 设置环境变量（Windows PowerShell）
-$env:ARK_API_KEY = "你的火山方舟 API Key"
+$env:OPENCODE_API_KEY = "你的 OpenCode Go API Key"
 $env:TAVILY_API_KEY = "你的 Tavily API Key"
 
 # macOS / Linux
-export ARK_API_KEY="你的火山方舟 API Key"
+export OPENCODE_API_KEY="你的 OpenCode Go API Key"
 export TAVILY_API_KEY="你的 Tavily API Key"
 
 # 2. 启动
@@ -141,7 +141,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=neon
 
 | 变量名 | 说明 | 是否必填 | 示例 |
 |--------|------|:--------:|------|
-| `ARK_API_KEY` | 火山方舟（Ark）API Key | ✅ 必填 | `xxxxxxxx-xxxx-xxxx` |
+| `OPENCODE_API_KEY` | OpenCode Go（OpenCode Console 创建）API Key | ✅ 必填 | `sk-...` |
 | `TAVILY_API_KEY` | Tavily 联网搜索 API Key | ✅ 必填（联网搜索功能） | `tvly-xxxxxx` |
 | `DATABASE_URL` | Neon（PostgreSQL）连接串，仅连 Neon 时用 | ❌ 可选 | `postgresql://user:pass@host/neondb?sslmode=require` |
 
@@ -149,9 +149,10 @@ mvn spring-boot:run -Dspring-boot.run.profiles=neon
 
 | 配置项 | 当前值 | 说明 |
 |--------|--------|------|
-| `spring.ai.openai.base-url` | `https://ark.cn-beijing.volces.com/api/v3` | 火山方舟 OpenAI 兼容端点；Coding Plan 需换成 `/api/coding/v3` |
-| `spring.ai.openai.chat.completions-path` | `/chat/completions` | 覆盖默认 `/v1/chat/completions`，火山方舟正确路径 |
-| `spring.ai.openai.chat.options.model` | `deepseek-v4-1-flash-260910` | 模型名 |
+| `spring.ai.openai.base-url` | `https://opencode.ai/inference/go/openai` | OpenCode Go 的 OpenAI 兼容入口 |
+| `spring.ai.openai.chat.completions-path` | `/v1/chat/completions` | 完整地址 = base-url + 该路径 |
+| `spring.ai.openai.chat.options.model` | `deepseek-v4.1-flash` | 模型名（Go 通道） |
+| `travel-helper.chat.session-header-enabled` | `true` | 给 Go 通道追加 `x-opencode-session`，否则 400 MissingSessionID |
 | `server.port` | `8080` | 服务端口 |
 | `travel-helper.memory.max-messages` | `20` | 多轮记忆：每个会话保留的最大消息条数（滑动窗口大小） |
 | `travel-helper.memory.expire-days` | `7` | 会话过期天数：超过 N 天没活动会被每天凌晨的定时任务清理 |
@@ -528,6 +529,8 @@ curl.exe -X DELETE "http://localhost:8080/api/preferences"
 
 聊天接口新增可选 `userId` 参数；保存的偏好会以「数据」形式注入 user 消息，保持在 system prompt 之外。本次请求的 `prefs` 优先于已保存偏好。
 
+> Postman 集合：`postman/travel-helper.postman_collection.json`（11 个请求，含 GET / PATCH / POST 别名 / DELETE 与聊天示例）；使用说明见 `postman/README.md`。
+
 ### 10.5 配置与建表
 
 - `spring-boot-starter-data-jpa` + 默认 H2 文件库；
@@ -535,13 +538,119 @@ curl.exe -X DELETE "http://localhost:8080/api/preferences"
 - `spring.jpa.open-in-view=false`；
 - 偏好表由 Hibernate 建；Spring AI 的 `SPRING_AI_CHAT_MEMORY` 仍由它自己的 `initialize-schema` 管理。
 
-### 10.6 测试
+### 10.6 查看 H2 数据（Web 控制台）
+
+已开启 H2 自带控制台（`application.yml` 的 `spring.h2.console`）：
+
+1. 启动应用后打开 `http://localhost:8080/h2-console`
+2. **JDBC URL** 填 `jdbc:h2:file:./data/travelhelper`
+3. **User / Password 都留空**（先把默认的 `sa` 删掉；本项目的库是用空用户名创建的）
+4. 点 Connect，即可在 SQL 窗口执行查询/更新，例如：
+   ```sql
+   SELECT * FROM USER_PREFERENCE;
+   SELECT * FROM USER_PREFERENCE_INTEREST;
+   SELECT * FROM SPRING_AI_CHAT_MEMORY ORDER BY "timestamp" DESC LIMIT 20;
+   ```
+
+说明：
+
+- 控制台跑在应用进程内，所以应用运行时也能直接连同一个文件库；
+- `web-allow-others: false` 只允许本机访问；它没有登录鉴权，**生产环境必须 `enabled: false`**；
+- 想用外部数据库工具（DBeaver 等）在应用运行时连同一个文件，需要把 URL 改成
+  `jdbc:h2:file:./data/travelhelper;AUTO_SERVER=TRUE`，否则文件会被应用独占。
+
+表/字段的中文注释由实体上的 Hibernate `@Comment` 生成：**新建的表会自动带上**。
+如果 `data/travelhelper.mv.db` 是早先建好的，`ddl-auto=update` 不会给已有列补注释，
+可以在控制台整段执行 `src/main/resources/db/comment-user-preference-h2.sql` 一次性补齐
+（偏好表是空表时，也可以直接 drop 掉让它重建）。
+
+### 10.7 测试
 
 | 场景 | 测试类 |
 |---|---|
 | 合并不抹掉未提字段 / `[]` 清空 / `clearFields` / 跨会话 / 用户隔离 / 版本递增 | `UserPreferenceServiceTest` |
 | 只输出已知字段、集合稳定排序 | `PreferencePromptRendererTest` |
 | 接口 GET/PATCH/DELETE + 聊天 Prompt 注入 | `UserPreferenceIntegrationTest` |
+
+---
+
+## 11. 模型接入：OpenCode Go
+
+项目默认模型网关是 **OpenCode Go**（OpenAI 兼容，`deepseek-v4.1-flash`）。
+它走 `https://opencode.ai/inference/go/openai/v1/chat/completions`。
+
+### 11.1 准备 API Key
+
+1. 登录 [OpenCode Console](https://opencode.ai/console)，订阅 **Go**；
+2. 在 Console 的 API 页面创建 **personal API key**（`sk-...`）；
+3. 模型 ID 使用 `deepseek-v4.1-flash`。
+
+### 11.2 启动
+
+```powershell
+$env:OPENCODE_API_KEY = "sk-..."
+mvn spring-boot:run
+```
+
+### 11.3 配置（`application.yml`）
+
+```yaml
+spring:
+  ai:
+    openai:
+      api-key: ${OPENCODE_API_KEY}
+      base-url: https://opencode.ai/inference/go/openai
+      chat:
+        completions-path: /v1/chat/completions
+        options:
+          model: deepseek-v4.1-flash
+
+travel-helper:
+  chat:
+    session-header-enabled: true
+```
+
+拼出来的完整地址是：
+
+```
+https://opencode.ai/inference/go/openai/v1/chat/completions
+```
+
+### 11.4 关键点：`x-opencode-session`
+
+Go 通道强制要求每个对话带稳定的 `x-opencode-session` 头，否则返回 `400 MissingSessionID`。
+
+- `ChatController.withSessionHeader()` 会把 `conversationId` 作为该头的值；
+- `/api/chat/plan` 使用固定值 `plan`；
+- 开关是 `travel-helper.chat.session-header-enabled`，当前默认 `true`；
+- 如果换成不需要该头的网关（本地 mock、其他 OpenAI 兼容服务），把它设为 `false` 即可。
+
+### 11.5 模型能力
+
+| 模型 | 说明 |
+|---|---|
+| `deepseek-v4.1-flash` | ✅ 默认；chat-completions，支持 tools / structured output，Tavily 搜索正常 |
+| `gpt-6-luna` | ❌ 走 Responses API，当前 Spring AI 的 Chat Completions 客户端不兼容 |
+| `glm-5.3` / `kimi-k3` 等 | ✅ 只要是 chat-completions 模型，改 `options.model` 即可 |
+
+### 11.6 用量与注意事项
+
+- Go $10/月、Go Plus $40/月、Go Teams $20/人/月，有 **5 小时 / 每周 / 每月** 用量限制；
+- Key 没有 Go 权限时返回 `403 EntitlementError`；没有 Key 时返回 `401`；
+- Go 主要面向 coding agent 流量，旅行助手属于借用通用接口，配额与合规请自行评估。
+
+### 11.7 换成其他 OpenAI 兼容网关
+
+如果以后要换回任意 OpenAI 兼容服务（或本地 mock），只需要改三处：
+
+```yaml
+spring.ai.openai.api-key: <新 Key>
+spring.ai.openai.base-url: <新 base-url>
+spring.ai.openai.chat.options.model: <新模型>
+travel-helper.chat.session-header-enabled: false   # 不需要 x-opencode-session 时关闭
+```
+
+代码不需要改动。
 
 ---
 

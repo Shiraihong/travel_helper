@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -112,6 +113,17 @@ class UserPreferenceIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.userId").value("dev-user"))
                 .andExpect(jsonPath("$.interests").isEmpty());
+    }
+
+    @Test
+    @DisplayName("POST 是 PATCH 的别名，行为一致")
+    void postIsAliasForPatch() throws Exception {
+        mockMvc.perform(post("/api/preferences")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"departureCity\":\"上海\",\"interests\":[\"购物\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.departureCity").value("上海"))
+                .andExpect(jsonPath("$.interests", org.hamcrest.Matchers.hasItem("购物")));
     }
 
     @Test
