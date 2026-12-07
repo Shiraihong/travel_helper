@@ -22,6 +22,9 @@ public class PreferencePromptRenderer {
         if (preference.getDepartureCity() != null) {
             lines.add("出发地：" + preference.getDepartureCity());
         }
+        if (preference.getDestinationCity() != null) {
+            lines.add("目的地：" + preference.getDestinationCity());
+        }
         if (preference.getBudgetLevel() != null || preference.getBudgetNote() != null) {
             lines.add("预算：" + budgetText(preference));
         }

@@ -1,13 +1,13 @@
 package com.travelhelper.controller;
 
 import java.security.Principal;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
 import com.travelhelper.config.ChatProperties;
-import com.travelhelper.config.ChatSessionProperties;
+import com.travelhelper.config.ChatSessionHeaderCustomizer;
 import com.travelhelper.dto.TripPlan;
+import com.travelhelper.preference.PreferenceExtractionService;
 import com.travelhelper.preference.UserIdentityResolver;
 import com.travelhelper.preference.UserPreferenceService;
 import com.travelhelper.tools.TimeTools;
@@ -20,9 +20,7 @@ import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.PromptTemplate;
-import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -41,11 +39,11 @@ public class ChatController {
     private final ChatClient chatClient;
     /** 结构化输出示例专用：不带工具 / 记忆 advisor 的纯净客户端，避免 memory 要 conversationId、工具调用干扰 JSON 解析。 */
     private final ChatClient plainChatClient;
-    private final ChatModel chatModel;
     private final ChatProperties chatProperties;
-    private final ChatSessionProperties chatSessionProperties;
+    private final ChatSessionHeaderCustomizer chatSessionHeaderCustomizer;
     private final UserPreferenceService preferenceService;
     private final UserIdentityResolver identityResolver;
+    private final PreferenceExtractionService preferenceExtractionService;
 
     /** 用户消息模板：{message} / {preferences} / {savedPreferences} 仅作为数据变量注入，模板文本受信任。 */
     private static final String USER_MESSAGE_TEMPLATE = """
@@ -61,8 +59,9 @@ public class ChatController {
 
     public ChatController(ChatClient.Builder builder, ChatProperties chatProperties, WebSearchTools webSearchTools,
                           TimeTools timeTools, ChatMemory chatMemory, ChatModel chatModel,
-                          ChatSessionProperties chatSessionProperties,
-                          UserPreferenceService preferenceService, UserIdentityResolver identityResolver) {
+                          ChatSessionHeaderCustomizer chatSessionHeaderCustomizer,
+                          UserPreferenceService preferenceService, UserIdentityResolver identityResolver,
+                          PreferenceExtractionService preferenceExtractionService) {
         // 注册联网搜索 + 时间工具，以及多轮记忆 advisor（按 conversationId 区分会话）
         this.chatClient = builder
                 .defaultTools(webSearchTools, timeTools)
@@ -70,11 +69,11 @@ public class ChatController {
                 .build();
         // 结构化输出示例专用：纯净客户端
         this.plainChatClient = ChatClient.builder(chatModel).build();
-        this.chatModel = chatModel;
         this.chatProperties = chatProperties;
-        this.chatSessionProperties = chatSessionProperties;
+        this.chatSessionHeaderCustomizer = chatSessionHeaderCustomizer;
         this.preferenceService = preferenceService;
         this.identityResolver = identityResolver;
+        this.preferenceExtractionService = preferenceExtractionService;
     }
 
     /**
@@ -95,6 +94,8 @@ public class ChatController {
         String sessionId = resolveConversationId(conversationId);
         String resolvedUserId = identityResolver.resolveOptional(principal, userId);
         String content = prompt(message, role, prefs, sessionId, resolvedUserId).call().content();
+        // 回复已经拿到，异步从这句话里抽偏好，不阻塞当前请求
+        triggerPreferenceExtraction(resolvedUserId, sessionId, message);
         return new ChatReply(sessionId, content);
     }
 
@@ -111,9 +112,13 @@ public class ChatController {
                                  @RequestParam(required = false) String userId,
                                  Principal principal) {
         String resolvedUserId = identityResolver.resolveOptional(principal, userId);
-        Flux<String> stream = prompt(message, role, prefs, resolveConversationId(conversationId), resolvedUserId)
+        String sessionId = resolveConversationId(conversationId);
+        Flux<String> stream = prompt(message, role, prefs, sessionId, resolvedUserId)
                 .stream().content()
                 .publishOn(Schedulers.boundedElastic());
+
+        // 流式回复不等模型结束，先异步抽偏好（不影响当前 SSE）
+        triggerPreferenceExtraction(resolvedUserId, sessionId, message);
 
         SseEmitter emitter = new SseEmitter();
         stream.subscribe(
@@ -139,7 +144,7 @@ public class ChatController {
     @GetMapping(value = "/api/chat/plan", produces = MediaType.APPLICATION_JSON_VALUE)
     public TripPlan plan(@RequestParam String message) {
         ChatClient.ChatClientRequestSpec spec = plainChatClient.prompt().user(message);
-        spec = withSessionHeader(spec, "plan");
+        spec = chatSessionHeaderCustomizer.apply(spec, "plan");
         ResponseEntity<ChatResponse, TripPlan> result = spec.call()
                 .responseEntity(TripPlan.class);
 
@@ -172,7 +177,7 @@ public class ChatController {
         }
         // conversationId 已由调用方解析为非空：同一 ID 命中同一条历史，不同 ID 互相隔离
         spec = spec.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId));
-        spec = withSessionHeader(spec, conversationId);
+        spec = chatSessionHeaderCustomizer.apply(spec, conversationId);
         String savedPreferences = userId == null ? "未提供" : preferenceService.renderForPrompt(userId);
         return spec.user(buildUserMessage(message, prefs, savedPreferences));
     }
@@ -199,34 +204,17 @@ public class ChatController {
                         "savedPreferences", savedPreferences));
     }
 
-    /**
-     * 给 OpenCode Go 的 Go 通道补充 x-opencode-session 头。
-     *
-     * <p>Go 通道会拒绝没有该头的推理请求（400 MissingSessionID）；Zen 通道不需要。
-     * 由 travel-helper.chat.session-header-enabled 控制，默认开启。
-     */
-    private ChatClient.ChatClientRequestSpec withSessionHeader(ChatClient.ChatClientRequestSpec spec,
-                                                               String sessionId) {
-        if (!chatSessionProperties.isSessionHeaderEnabled()
-                || sessionId == null || sessionId.isBlank()) {
-            return spec;
+    /** 触发异步偏好抽取；任何失败都只记日志，绝不影响聊天主链路。 */
+    private void triggerPreferenceExtraction(String userId, String conversationId, String message) {
+        if (userId == null) {
+            return;
         }
-
-        ChatOptions defaults = chatModel.getDefaultOptions();
-        OpenAiChatOptions options = defaults instanceof OpenAiChatOptions openAiOptions
-                ? OpenAiChatOptions.fromOptions(openAiOptions)
-                : OpenAiChatOptions.builder().build();
-
-        Map<String, String> headers = new HashMap<>();
-        if (options.getHttpHeaders() != null) {
-            headers.putAll(options.getHttpHeaders());
+        try {
+            preferenceExtractionService.extractAndMergeAsync(userId, conversationId, message);
+        } catch (RuntimeException e) {
+            // 例如线程池已关闭 / 队列满且策略抛异常；抽取是 best-effort
+            log.warn("触发偏好抽取失败（不影响聊天）：userId={}, 原因={}", userId, e.toString());
         }
-        headers.put(chatSessionProperties.getSessionHeaderName(), sessionId);
-        // OpenCode 建议客户端标识自己，而不是用通用的 Java/HTTP 客户端 UA
-        headers.putIfAbsent("User-Agent", "travel-helper/1.0");
-        options.setHttpHeaders(headers);
-
-        return spec.options(options);
     }
 
     /** 解析会话 ID：传入则复用（trim 后），否则后端生成一个新的 UUID。 */

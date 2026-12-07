@@ -173,6 +173,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=neon
 | `role` | string | ❌ | 角色：`travel-advisor` / `food-guide` / `translator`；不传则不带 system prompt |
 | `prefs` | string | ❌ | 用户偏好（出发地、天数、预算、人数、兴趣等），作为数据注入模板 |
 | `conversationId` | string | ❌ | 多轮记忆会话 ID：同一 ID 共享历史上下文、不同 ID 隔离；不传则后端自动生成 UUID 并在响应中返回 |
+| `userId` | string | ❌ | 用户标识：用于读取已保存的跨会话偏好；不传则用认证主体或 `dev-user-id` 兜底 |
 
 **响应**：`200`，`Content-Type: application/json`，返回 `conversationId`（会话 ID，不传时后端自动生成）与 `content`（AI 回复文本）：
 
@@ -356,11 +357,12 @@ Spring AI 内置两种 `ChatMemoryRepository`：
 - 单元测试（`@MockitoBean` mock 掉 `ChatModel`，测试接口非空 + 工具注册，无需真实调用大模型）
 - 记忆系统测试（会话共享 / 隔离 / 持久化 / 滑动窗口 / 过期清理，见 §7.6）
 - 用户偏好持久化（JPA + H2：主表 + 兴趣/忌口子表；PATCH 合并更新；聊天自动注入已保存偏好，见 §10）
+- 聊天后异步抽取偏好（`@Async` + 结构化输出，用户说「预算改成奢华了」后自动落库，见 §10.8）
+- 结构化输出（`/api/chat/plan` 的 `TripPlan`、偏好抽取的 `PreferenceExtraction`，基于 `BeanOutputConverter`）
 
 ### 待实现 🚧
 
 - 更多专业工具：天气、汇率、机票/酒店等结构化数据 API（如 `OpenWeatherMap`、`Amadeus`）
-- 结构化输出（`beanOutput` / JSON 实体）
 - 认证鉴权（API Key / JWT）
 - 历史行程持久化（数据库）
 - 前端界面
@@ -474,7 +476,7 @@ sequenceDiagram
 
 ## 10. 用户偏好（JPA + H2）
 
-目标：把「预算、节奏、同行人、忌口、兴趣、出发地」记在库里，同一用户换会话仍可用。
+目标：把「预算、节奏、同行人、忌口、兴趣、出发地、目的地」记在库里，同一用户换会话仍可用。
 
 ### 10.1 表结构
 
@@ -484,7 +486,7 @@ sequenceDiagram
 | `user_preference_interest` | 兴趣（多值），主键 `(preference_id, interest)` |
 | `user_preference_dietary` | 忌口（多值），主键 `(preference_id, dietary)` |
 
-单值字段：`departure_city`、`pace`、`companion_type`、`adult_count`、`child_count`、`budget_level`、`budget_note`、`last_conversation_id`。
+单值字段：`departure_city`、`destination_city`、`pace`、`companion_type`、`adult_count`、`child_count`、`budget_level`、`budget_note`、`last_conversation_id`。
 
 枚举以 `VARCHAR` 存字符串（自动带 `check` 约束），不用 ORDINAL；空值统一为 `NULL`，空字符串不入库。
 
@@ -521,7 +523,7 @@ curl.exe "http://localhost:8080/api/preferences"
 # 合并更新
 curl.exe -X PATCH "http://localhost:8080/api/preferences?conversationId=session-A" `
   -H "Content-Type: application/json" `
-  -d '{"departureCity":"北京","pace":"RELAXED","budgetLevel":"COMFORT","interests":["美食"],"dietary":["不吃辣"]}'
+  -d '{"departureCity":"北京","destinationCity":"東京","pace":"RELAXED","budgetLevel":"COMFORT","interests":["美食"],"dietary":["不吃辣"]}'
 
 # 清空
 curl.exe -X DELETE "http://localhost:8080/api/preferences"
@@ -529,7 +531,7 @@ curl.exe -X DELETE "http://localhost:8080/api/preferences"
 
 聊天接口新增可选 `userId` 参数；保存的偏好会以「数据」形式注入 user 消息，保持在 system prompt 之外。本次请求的 `prefs` 优先于已保存偏好。
 
-> Postman 集合：`postman/travel-helper.postman_collection.json`（11 个请求，含 GET / PATCH / POST 别名 / DELETE 与聊天示例）；使用说明见 `postman/README.md`。
+> Postman 集合：`postman/travel-helper.postman_collection.json`（12 个请求，含 GET / PATCH / POST 别名 / DELETE 与聊天示例）；使用说明见 `postman/README.md`。
 
 ### 10.5 配置与建表
 
@@ -571,6 +573,26 @@ curl.exe -X DELETE "http://localhost:8080/api/preferences"
 | 合并不抹掉未提字段 / `[]` 清空 / `clearFields` / 跨会话 / 用户隔离 / 版本递增 | `UserPreferenceServiceTest` |
 | 只输出已知字段、集合稳定排序 | `PreferencePromptRendererTest` |
 | 接口 GET/PATCH/DELETE + 聊天 Prompt 注入 | `UserPreferenceIntegrationTest` |
+| 聊天后异步抽取（预算 / 清空 / 集合 / 非法 JSON / 开关关闭） | `PreferenceExtractionServiceTest` |
+
+### 10.8 聊天自动保存偏好（异步抽取）
+
+默认开启。每轮 `/api/chat`（含 stream）返回后，后台异步执行：
+
+1. 按 `userId` 读取当前偏好，作为「当前状态」提供给抽取器；
+2. 调一次模型，输出 `PreferenceExtraction`（只含用户明确提到的字段，未提到为 null）；
+3. 转成 `PreferencePatch` 合并入库。
+
+关键设计：
+
+- **开关**：`travel-helper.preference.extract-from-chat.enabled`（默认 `true`）；测试环境在 `src/test/resources/application.properties` 里关闭；
+- **线程池**：`AsyncConfig` 的 `preferenceExtractionExecutor`，单线程 + 有界队列，队列满丢最旧任务；不占用 Web 请求线程；
+- **best-effort**：模型返回非法 JSON、数据库并发冲突等只记日志，绝不影响聊天；
+- **不猜测**：模型没提到的字段返回 null，不会覆盖已有偏好；
+- **集合追加/删除**：要求模型结合当前偏好输出「完整列表」，避免只传新增项导致旧兴趣被清空；
+- **显式清空**：用户说「预算不设限」时输出 `clearFields: ["budget"]`。
+
+代价：每轮聊天多一次模型调用（异步，不影响回复延迟）。如果只想在用户明确提到偏好时抽取，可以后续加关键词预过滤或改成「按需触发」。
 
 ---
 
@@ -620,7 +642,7 @@ https://opencode.ai/inference/go/openai/v1/chat/completions
 
 Go 通道强制要求每个对话带稳定的 `x-opencode-session` 头，否则返回 `400 MissingSessionID`。
 
-- `ChatController.withSessionHeader()` 会把 `conversationId` 作为该头的值；
+- `ChatSessionHeaderCustomizer.apply()` 会把 `conversationId` 作为该头的值；
 - `/api/chat/plan` 使用固定值 `plan`；
 - 开关是 `travel-helper.chat.session-header-enabled`，当前默认 `true`；
 - 如果换成不需要该头的网关（本地 mock、其他 OpenAI 兼容服务），把它设为 `false` 即可。
@@ -651,6 +673,12 @@ travel-helper.chat.session-header-enabled: false   # 不需要 x-opencode-sessio
 ```
 
 代码不需要改动。
+
+---
+
+## 延伸阅读
+
+- [Spring AI 结构化输出与用户偏好系统实战](docs/spring-ai-structured-output-and-user-preferences.md)：从 `OutputConverter` / `BeanOutputConverter` 到偏好表设计、异步抽取与兜底的完整长文。
 
 ---
 

@@ -29,7 +29,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"departureCity\": \"北京\",\n  \"pace\": \"RELAXED\",\n  \"companionType\": \"FAMILY\",\n  \"adultCount\": 2,\n  \"childCount\": 1,\n  \"budgetLevel\": \"COMFORT\",\n  \"budgetNote\": \"不含机票\",\n  \"interests\": [\"美食\", \"博物馆\"],\n  \"dietary\": [\"不吃辣\"]\n}",
+          "raw": "{\n  \"departureCity\": \"北京\",\n  \"destinationCity\": \"東京\",\n  \"pace\": \"RELAXED\",\n  \"companionType\": \"FAMILY\",\n  \"adultCount\": 2,\n  \"childCount\": 1,\n  \"budgetLevel\": \"COMFORT\",\n  \"budgetNote\": \"不含机票\",\n  \"interests\": [\"美食\", \"博物馆\"],\n  \"dietary\": [\"不吃辣\"]\n}",
           "options": { "raw": { "language": "json" } }
         },
         "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
@@ -46,7 +46,7 @@
         ],
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"departureCity\": \"北京\",\n  \"pace\": \"BALANCED\",\n  \"budgetLevel\": \"COMFORT\",\n  \"interests\": [\"美食\", \"博物馆\"],\n  \"dietary\": [\"不吃辣\"]\n}",
+          "raw": "{\n  \"departureCity\": \"北京\",\n  \"destinationCity\": \"東京\",\n  \"pace\": \"BALANCED\",\n  \"budgetLevel\": \"COMFORT\",\n  \"interests\": [\"美食\", \"博物馆\"],\n  \"dietary\": [\"不吃辣\"]\n}",
           "options": { "raw": { "language": "json" } }
         },
         "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
@@ -67,7 +67,24 @@
           "options": { "raw": { "language": "json" } }
         },
         "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
-        "description": "验证合并语义：出发地、兴趣、忌口等没传的字段必须保持原值。"
+        "description": "验证合并语义：出发地、目的地、兴趣、忌口等没传的字段必须保持原值。"
+      },
+      "response": []
+    },
+    {
+      "name": "04b 只改目的地（旅游目的地）",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"destinationCity\": \"東京\"\n}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
+        "description": "验证「旅游目的地」映射到 destinationCity，而不是 departureCity。"
       },
       "response": []
     },
@@ -84,7 +101,7 @@
           "options": { "raw": { "language": "json" } }
         },
         "url": "{{baseUrl}}/api/preferences?userId={{userId}}&conversationId={{conversationId}}",
-        "description": "null 表示不改；要清空标量用 clearFields。支持 departureCity / pace / companion / budget。"
+        "description": "null 表示不改；要清空标量用 clearFields。支持 departureCity / destinationCity / pace / companion / budget。"
       },
       "response": []
     },
@@ -121,7 +138,7 @@
         "method": "GET",
         "header": [],
         "url": "{{baseUrl}}/api/chat?message=帮我规划北京3天行程&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}",
-        "description": "先把 02/03 跑一遍，再跑这个：Prompt 的「已保存的用户偏好」里会带上出发地、预算、兴趣等。"
+        "description": "先把 02/03 跑一遍，再跑这个：Prompt 的「已保存的用户偏好」里会带上出发地、目的地、预算、兴趣等。"
       },
       "response": []
     },

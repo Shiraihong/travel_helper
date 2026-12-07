@@ -124,11 +124,25 @@ class UserPreferenceServiceTest {
         assertThat(second).isGreaterThan(first);
     }
 
+    @Test
+    @DisplayName("目的地可以单独更新和清空")
+    void mergesAndClearsDestination() {
+        service.merge("u7", null, new PreferencePatch(null, "東京", null, null, null,
+                null, null, null, null, null, Set.of()));
+
+        assertThat(service.findView("u7").orElseThrow().destinationCity()).isEqualTo("東京");
+
+        service.merge("u7", null, new PreferencePatch(null, null, null, null, null,
+                null, null, null, null, null, Set.of("destinationCity")));
+
+        assertThat(service.findView("u7").orElseThrow().destinationCity()).isNull();
+    }
+
     private static PreferencePatch patch(String city, TravelPace pace, CompanionType companion,
                                          Integer adults, Integer children, BudgetLevel budget,
                                          String note, List<String> interests, List<String> dietary,
                                          Set<String> clearFields) {
-        return new PreferencePatch(city, pace, companion, adults, children, budget, note,
+        return new PreferencePatch(city, null, pace, companion, adults, children, budget, note,
                 interests, dietary, clearFields);
     }
 }

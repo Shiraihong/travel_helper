@@ -69,6 +69,11 @@ travel-helper:
     session-header-enabled: true
     session-header-name: x-opencode-session
 
+  # 聊天后异步抽取偏好：每轮聊天多一次模型调用（后台执行，不阻塞回复）。
+  preference:
+    extract-from-chat:
+      enabled: true
+
   roles:
     travel-advisor: |
       你是一位专业旅游规划师，拥有丰富的全球旅行知识与行程设计经验。

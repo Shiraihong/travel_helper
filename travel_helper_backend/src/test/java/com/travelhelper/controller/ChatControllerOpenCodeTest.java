@@ -25,6 +25,8 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.travelhelper.preference.PreferenceExtractionService;
+
 /**
  * OpenCode Go 的传输层测试：每个 conversationId 都要变成 x-opencode-session。
  * 用内存 H2 + mock ChatModel，不发起任何外部请求。
@@ -42,6 +44,9 @@ class ChatControllerOpenCodeTest {
 
     @MockitoBean
     private ChatModel chatModel;
+
+    @MockitoBean
+    private PreferenceExtractionService preferenceExtractionService;
 
     @Test
     void attachesSessionHeaderFromConversationId() throws Exception {
@@ -62,5 +67,20 @@ class ChatControllerOpenCodeTest {
         assertThat(((OpenAiChatOptions) options).getHttpHeaders())
                 .containsEntry("x-opencode-session", "conv-42")
                 .containsKey("User-Agent");
+    }
+
+    @Test
+    void triggersAsyncPreferenceExtractionAfterChat() throws Exception {
+        when(chatModel.call(any(Prompt.class)))
+                .thenReturn(new ChatResponse(List.of(
+                        new Generation(new AssistantMessage("ok")))));
+
+        mockMvc.perform(get("/api/chat")
+                        .param("message", "我预算改成奢华了")
+                        .param("conversationId", "conv-9"))
+                .andExpect(status().isOk());
+
+        verify(preferenceExtractionService)
+                .extractAndMergeAsync("dev-user", "conv-9", "我预算改成奢华了");
     }
 }

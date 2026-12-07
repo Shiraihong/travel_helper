@@ -56,6 +56,10 @@ public class UserPreference {
     @Column(name = "departure_city", length = 64)
     private String departureCity;
 
+    @Comment("目的地城市；NULL 表示用户没说过")
+    @Column(name = "destination_city", length = 64)
+    private String destinationCity;
+
     @Comment("行程节奏：RELAXED 轻松 / BALANCED 适中 / PACKED 紧凑")
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
@@ -163,6 +167,9 @@ public class UserPreference {
         if (clear.contains("departureCity")) {
             departureCity = null;
         }
+        if (clear.contains("destinationCity")) {
+            destinationCity = null;
+        }
         if (clear.contains("pace")) {
             pace = null;
         }
@@ -179,6 +186,9 @@ public class UserPreference {
         // 2) 赋值：null 表示这一轮没提到
         if (patch.departureCity() != null) {
             departureCity = trimToNull(patch.departureCity(), 64);
+        }
+        if (patch.destinationCity() != null) {
+            destinationCity = trimToNull(patch.destinationCity(), 64);
         }
         if (patch.pace() != null) {
             pace = patch.pace();
@@ -271,6 +281,10 @@ public class UserPreference {
 
     public String getDepartureCity() {
         return departureCity;
+    }
+
+    public String getDestinationCity() {
+        return destinationCity;
     }
 
     public TravelPace getPace() {

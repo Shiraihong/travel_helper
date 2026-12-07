@@ -1,4 +1,5 @@
 com\travelhelper\memory\ChatMemoryCleanupServiceTest.class
+com\travelhelper\preference\PreferenceExtractionServiceTest.class
 com\travelhelper\preference\UserPreferenceIntegrationTest.class
 com\travelhelper\preference\UserPreferenceServiceTest.class
 com\travelhelper\DatasourceSmokeTest.class

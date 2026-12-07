@@ -1,7 +1,10 @@
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\AsyncConfig.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatMemoryConfig.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatMemoryProperties.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatProperties.java
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatSessionHeaderCustomizer.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatSessionProperties.java
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\PreferenceExtractionProperties.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\TavilyConfig.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\TavilyProperties.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\controller\ChatController.java
@@ -10,6 +13,8 @@ C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\memory\ChatMemoryCleanupService.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\BudgetLevel.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\CompanionType.java
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\PreferenceExtraction.java
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\PreferenceExtractionService.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\PreferencePatch.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\PreferencePromptRenderer.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\TravelPace.java

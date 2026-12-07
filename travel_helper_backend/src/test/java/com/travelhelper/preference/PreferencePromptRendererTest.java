@@ -23,7 +23,7 @@ class PreferencePromptRendererTest {
     void rendersKnownFieldsOnlyAndSortsCollections() {
         UserPreference preference = UserPreference.createFor("u");
         preference.apply(new PreferencePatch(
-                "北京", TravelPace.RELAXED, CompanionType.FAMILY, 2, 1,
+                "北京", "東京", TravelPace.RELAXED, CompanionType.FAMILY, 2, 1,
                 BudgetLevel.COMFORT, "不含机票",
                 List.of("美食", "博物馆"), List.of("海鲜过敏", "不吃辣"), Set.of()));
 
@@ -31,6 +31,7 @@ class PreferencePromptRendererTest {
 
         assertThat(text)
                 .contains("出发地：北京")
+                .contains("目的地：東京")
                 .contains("预算：舒适（不含机票）")
                 .contains("节奏：轻松")
                 .contains("同行：家庭（2 成人 / 1 儿童）")
@@ -41,7 +42,7 @@ class PreferencePromptRendererTest {
     @Test
     void skipsUnknownFields() {
         UserPreference preference = UserPreference.createFor("u");
-        preference.apply(new PreferencePatch(null, null, null, null, null,
+        preference.apply(new PreferencePatch(null, null, null, null, null, null,
                 null, "人均 3000", null, null, Set.of()));
 
         assertThat(renderer.render(preference)).isEqualTo("预算：人均 3000");

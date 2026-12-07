@@ -6,10 +6,15 @@ com\travelhelper\config\ChatSessionProperties.class
 com\travelhelper\config\ChatMemoryConfig.class
 com\travelhelper\preference\TravelPace.class
 com\travelhelper\tools\WebSearchTools$TavilyResult.class
+com\travelhelper\config\PreferenceExtractionProperties.class
+com\travelhelper\preference\PreferenceExtractionService.class
+com\travelhelper\config\ChatSessionHeaderCustomizer.class
+com\travelhelper\config\AsyncConfig.class
 com\travelhelper\preference\CompanionType.class
 com\travelhelper\preference\UserPreference.class
 com\travelhelper\preference\PreferencePromptRenderer.class
 com\travelhelper\config\TavilyProperties.class
+com\travelhelper\preference\PreferenceExtraction.class
 com\travelhelper\preference\UserPreferenceView.class
 com\travelhelper\memory\ChatMemoryCleanupService$ExpiredSession.class
 com\travelhelper\tools\TimeTools.class

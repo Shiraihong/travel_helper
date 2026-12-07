@@ -1,6 +1,6 @@
 # Postman 测试集合
 
-导入 `travel-helper.postman_collection.json` 即可，共 11 个请求，覆盖用户偏好与聊天。
+导入 `travel-helper.postman_collection.json` 即可，共 12 个请求，覆盖用户偏好与聊天。
 
 ## 使用步骤
 
@@ -24,6 +24,7 @@
 | 02 | POST | `/api/preferences` | 创建/合并（POST 别名） |
 | 03 | PATCH | `/api/preferences` | 创建/合并（推荐写法） |
 | 04 | POST | `/api/preferences` | 只改预算，验证其他字段不被抹掉 |
+| 04b | POST | `/api/preferences` | 只改目的地（验证 destinationCity 映射） |
 | 05 | POST | `/api/preferences` | `clearFields` 清空标量 |
 | 06 | POST | `/api/preferences` | 传 `[]` 清空多值字段 |
 | 07 | DELETE | `/api/preferences` | 删除该用户偏好（204） |
@@ -38,7 +39,7 @@
 2. **null / [] / clearFields 三态**：
    - 字段不传 → 不改；
    - `interests: []` → 清空兴趣；
-   - `clearFields: ["budget"]` → 清空预算（`departureCity` / `pace` / `companion` / `budget`）。
+   - `clearFields: ["budget"]` → 清空预算（`departureCity` / `destinationCity` / `pace` / `companion` / `budget`）。
 3. **`userId` 参数只在开发期生效**：当前 `travel-helper.auth.allow-user-id-param=true`，所以 Postman 里可以随意传 `userId=alice`；上生产要关掉，改用认证主体。
 4. **08 要先跑 02/03**：否则库里没有偏好，Prompt 里只会出现「未提供」。
 5. **H2 控制台**：`http://localhost:8080/h2-console`，JDBC URL `jdbc:h2:file:./data/travelhelper`，User/Password 留空。
@@ -52,7 +53,7 @@ curl.exe "http://localhost:8080/api/preferences?userId=dev-user"
 # 创建/合并（POST 或 PATCH 都行）
 curl.exe -X PATCH "http://localhost:8080/api/preferences?userId=dev-user&conversationId=session-A" `
   -H "Content-Type: application/json" `
-  -d '{"departureCity":"北京","pace":"RELAXED","budgetLevel":"COMFORT","interests":["美食"],"dietary":["不吃辣"]}'
+  -d '{"departureCity":"北京","destinationCity":"東京","pace":"RELAXED","budgetLevel":"COMFORT","interests":["美食"],"dietary":["不吃辣"]}'
 
 # 只改预算
 curl.exe -X PATCH "http://localhost:8080/api/preferences?userId=dev-user" `

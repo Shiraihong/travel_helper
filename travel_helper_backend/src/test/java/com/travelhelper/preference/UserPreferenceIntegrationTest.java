@@ -77,6 +77,7 @@ class UserPreferenceIntegrationTest {
                         .content("""
                                 {
                                   "departureCity": "北京",
+                                  "destinationCity": "東京",
                                   "pace": "RELAXED",
                                   "companionType": "FAMILY",
                                   "adultCount": 2,
@@ -90,6 +91,7 @@ class UserPreferenceIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.userId").value("dev-user"))
                 .andExpect(jsonPath("$.departureCity").value("北京"))
+                .andExpect(jsonPath("$.destinationCity").value("東京"))
                 .andExpect(jsonPath("$.budgetLevel").value("COMFORT"))
                 .andExpect(jsonPath("$.interests", org.hamcrest.Matchers.hasItem("美食")));
 
@@ -99,6 +101,7 @@ class UserPreferenceIntegrationTest {
                         .content("{\"budgetLevel\":\"LUXURY\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.departureCity").value("北京"))
+                .andExpect(jsonPath("$.destinationCity").value("東京"))
                 .andExpect(jsonPath("$.budgetLevel").value("LUXURY"))
                 .andExpect(jsonPath("$.interests", org.hamcrest.Matchers.hasItem("美食")));
 
@@ -134,7 +137,7 @@ class UserPreferenceIntegrationTest {
                         new Generation(new AssistantMessage("ok")))));
 
         service.merge("dev-user", "conv-1", new PreferencePatch(
-                "北京", TravelPace.RELAXED, CompanionType.FAMILY, 2, 1,
+                "北京", "東京", TravelPace.RELAXED, CompanionType.FAMILY, 2, 1,
                 BudgetLevel.COMFORT, "不含机票",
                 List.of("美食"), List.of("不吃辣"), null));
 
@@ -147,6 +150,7 @@ class UserPreferenceIntegrationTest {
 
         assertThat(promptText)
                 .contains("出发地：北京")
+                .contains("目的地：東京")
                 .contains("预算：舒适（不含机票）")
                 .contains("节奏：轻松")
                 .contains("同行：家庭（2 成人 / 1 儿童）")

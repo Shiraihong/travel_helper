@@ -8,6 +8,7 @@ import java.util.TreeSet;
 public record UserPreferenceView(
         String userId,
         String departureCity,
+        String destinationCity,
         TravelPace pace,
         CompanionType companionType,
         Integer adultCount,
@@ -24,6 +25,7 @@ public record UserPreferenceView(
         return new UserPreferenceView(
                 preference.getUserId(),
                 preference.getDepartureCity(),
+                preference.getDestinationCity(),
                 preference.getPace(),
                 preference.getCompanionType(),
                 preference.getAdultCount(),
@@ -39,6 +41,6 @@ public record UserPreferenceView(
     /** 用户还没有偏好记录时的空视图，前端无需处理 404。 */
     public static UserPreferenceView empty(String userId) {
         return new UserPreferenceView(userId, null, null, null, null, null,
-                null, null, Set.of(), Set.of(), null, null);
+                null, null, null, Set.of(), Set.of(), null, null);
     }
 }
