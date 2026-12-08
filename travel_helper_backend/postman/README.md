@@ -70,6 +70,18 @@ curl.exe -X DELETE "http://localhost:8080/api/preferences?userId=dev-user"
 curl.exe "http://localhost:8080/api/chat?message=帮我规划北京3天行程&role=travel-advisor&userId=dev-user&conversationId=session-A"
 ```
 
+## 测试天气/地图工具
+
+直接在聊天里问，模型会按工具描述选择：
+
+| 问题 | 预期调用 | 说明 |
+|---|---|---|
+| 东京天气怎么样 | `getWeather` | Open-Meteo；中文名不行时会提示英文名 |
+| 故宫在哪里 | `searchPlace` | 高德；返回地址 + GCJ-02 坐标 |
+| 浅草寺在哪里 | `search` | 高德不覆盖海外，模型改用联网搜索 |
+| 北京今天多少度 | `getWeather` | 中文城市名 |
+| 116.397,39.918 是哪里 | `reverseGeocode` | 高德逆地理编码 |
+
 ## 从 Postman 里验证数据库
 
 在 H2 控制台执行：

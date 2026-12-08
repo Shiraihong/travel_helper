@@ -1,12 +1,15 @@
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\AmapProperties.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\AsyncConfig.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatMemoryConfig.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatMemoryProperties.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatProperties.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatSessionHeaderCustomizer.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\ChatSessionProperties.java
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\OpenMeteoProperties.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\PreferenceExtractionProperties.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\TavilyConfig.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\TavilyProperties.java
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\config\TripToolsConfig.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\controller\ChatController.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\controller\UserPreferenceController.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\dto\TripPlan.java
@@ -23,6 +26,8 @@ C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\UserPreferenceRepository.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\UserPreferenceService.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\preference\UserPreferenceView.java
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\tools\AmapTools.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\tools\TimeTools.java
+C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\tools\WeatherTools.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\tools\WebSearchTools.java
 C:\Users\zhangzhihong\software\travel_helper\travel_helper_backend\src\main\java\com\travelhelper\TravelHelperApplication.java

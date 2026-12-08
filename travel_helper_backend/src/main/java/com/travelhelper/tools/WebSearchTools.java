@@ -56,7 +56,8 @@ public class WebSearchTools {
         this.restClient = tavilyRestClient;
     }
 
-    @Tool(description = "联网搜索景点、攻略、实时信息等外部知识；返回相关网页的标题、摘要和链接")
+    @Tool(description = "联网搜索攻略、新闻、实时信息、海外地点介绍等外部知识；返回网页标题、摘要和链接。"
+            + "查询地点地址/坐标请用 searchPlace；查天气请用 getWeather。")
     public String search(@ToolParam(description = "搜索关键词，建议使用中文") String query) {
         if (properties.getApiKey() == null || properties.getApiKey().isBlank()) {
             return "未配置 TAVILY_API_KEY，无法联网搜索。";

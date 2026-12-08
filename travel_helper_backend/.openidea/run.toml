@@ -1,0 +1,9 @@
+[[configurations]]
+id = "application:com.travelhelper.TravelHelperApplication"
+name = "TravelHelperApplication"
+kind = "spring-boot"
+command = "java"
+args = ["-cp", "${classpath}", "com.travelhelper.TravelHelperApplication"]
+module = ""
+env = { AMAP_KEY = "6f5b5e24086d110abf2614b5cd78b888", DATABASE_URL = "", OPENCODE_API_KEY = "oc_sk_b7f02e45e6df_Q_soGoVIRHxzxlq9BETBMi7WWlVdwNim", TAVILY_API_KEY = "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" }
+debug-adapter = "java-debug"

@@ -1,9 +1,11 @@
+com\travelhelper\tools\WeatherToolsTest.class
 com\travelhelper\memory\ChatMemoryCleanupServiceTest.class
 com\travelhelper\preference\PreferenceExtractionServiceTest.class
 com\travelhelper\preference\UserPreferenceIntegrationTest.class
 com\travelhelper\preference\UserPreferenceServiceTest.class
 com\travelhelper\DatasourceSmokeTest.class
 com\travelhelper\controller\ChatControllerOpenCodeTest.class
+com\travelhelper\tools\AmapToolsTest.class
 com\travelhelper\NeonSmokeTest.class
 com\travelhelper\preference\PreferencePromptRendererTest.class
 com\travelhelper\memory\ChatMemoryExampleTest.class

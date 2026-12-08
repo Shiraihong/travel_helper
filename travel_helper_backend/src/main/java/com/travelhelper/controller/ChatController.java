@@ -10,7 +10,9 @@ import com.travelhelper.dto.TripPlan;
 import com.travelhelper.preference.PreferenceExtractionService;
 import com.travelhelper.preference.UserIdentityResolver;
 import com.travelhelper.preference.UserPreferenceService;
+import com.travelhelper.tools.AmapTools;
 import com.travelhelper.tools.TimeTools;
+import com.travelhelper.tools.WeatherTools;
 import com.travelhelper.tools.WebSearchTools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,13 +60,14 @@ public class ChatController {
             """;
 
     public ChatController(ChatClient.Builder builder, ChatProperties chatProperties, WebSearchTools webSearchTools,
-                          TimeTools timeTools, ChatMemory chatMemory, ChatModel chatModel,
+                          TimeTools timeTools, WeatherTools weatherTools, AmapTools amapTools,
+                          ChatMemory chatMemory, ChatModel chatModel,
                           ChatSessionHeaderCustomizer chatSessionHeaderCustomizer,
                           UserPreferenceService preferenceService, UserIdentityResolver identityResolver,
                           PreferenceExtractionService preferenceExtractionService) {
-        // 注册联网搜索 + 时间工具，以及多轮记忆 advisor（按 conversationId 区分会话）
+        // 注册联网搜索 + 时间 + 天气 + 地图工具，以及多轮记忆 advisor（按 conversationId 区分会话）
         this.chatClient = builder
-                .defaultTools(webSearchTools, timeTools)
+                .defaultTools(webSearchTools, timeTools, weatherTools, amapTools)
                 .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
                 .build();
         // 结构化输出示例专用：纯净客户端

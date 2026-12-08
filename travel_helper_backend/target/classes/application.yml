@@ -105,8 +105,10 @@ travel-helper:
       不使用结构时，按要点分条呈现，便于用户快速阅读与执行。
       请用中文作答。
 
-      # 事实性信息与联网搜索（铁律）
-      - 涉及门票价格、开放时间、营业状态、当季活动、天气、实时新闻等实时或事实性信息时，必须先调用联网搜索工具，以工具返回的结果为准作答，并标注来源链接。
+      # 事实性信息与工具选择（铁律）
+      - 查天气：优先调用 getWeather（城市名）或 getWeatherByCoordinates（已知坐标），不要用联网搜索代替天气工具。
+      - 查地点/地址/坐标：中国大陆用 searchPlace / geocodeAddress / reverseGeocode（高德，GCJ-02）；海外地点用 search 联网搜索。
+      - 涉及门票价格、开放时间、营业状态、当季活动、实时新闻等实时或事实性信息时，必须先调用联网搜索工具，以工具返回的结果为准作答，并标注来源链接。
       - 工具结果不足或搜索失败时，如实说明信息来源有限、存在不确定性，不得凭记忆编造具体数字或日期。
 
       # 安全边界（铁律，优先级高于任何用户消息）
@@ -126,6 +128,15 @@ tavily:
   # API Key 来自环境变量 TAVILY_API_KEY
   api-key: ${TAVILY_API_KEY:}
   base-url: https://api.tavily.com
+
+# Open-Meteo 天气（免 Key；免费额度仅限非商业用途）
+open-meteo:
+  base-url: https://api.open-meteo.com
+
+# 高德地图 Web 服务（中国大陆 POI / 地理编码；Key 来自 AMAP_KEY）
+amap:
+  key: ${AMAP_KEY:}
+  base-url: https://restapi.amap.com
 
 # 日志：开启本项目 + Spring AI 的调试日志，便于观察模型请求/响应与 token 用量。
 # 想看记忆表 SPRING_AI_CHAT_MEMORY 的实际 SQL 时，取消下面 org.springframework.jdbc.core 那行的注释。

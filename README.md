@@ -13,6 +13,7 @@ Travel Helper 是一个智能旅行助手后端服务。它通过 Spring AI 的 
 - **多角色**：内置 `travel-advisor`（旅游规划）、`food-guide`（美食推荐）、`translator`（翻译），角色提示词在 `application.yml` 中集中配置，可自由扩展。
 - **双模式输出**：同步一次性回复（`.call()`）与流式逐块输出（`.stream()` + SSE）两种接口。
 - **安全边界**：system prompt 只来自受信任的配置文件；用户消息与偏好仅作为数据变量注入。
+- **天气/地图工具**：Open-Meteo（免 Key，全球天气）+ 高德（中国大陆 POI/地理编码），模型按需调用。
 
 ---
 
@@ -101,10 +102,12 @@ sequenceDiagram
 # 1. 设置环境变量（Windows PowerShell）
 $env:OPENCODE_API_KEY = "你的 OpenCode Go API Key"
 $env:TAVILY_API_KEY = "你的 Tavily API Key"
+$env:AMAP_KEY = "你的高德 Web 服务 Key"
 
 # macOS / Linux
 export OPENCODE_API_KEY="你的 OpenCode Go API Key"
 export TAVILY_API_KEY="你的 Tavily API Key"
+export AMAP_KEY="你的高德 Web 服务 Key"
 
 # 2. 启动
 mvn spring-boot:run
@@ -143,7 +146,10 @@ mvn spring-boot:run -Dspring-boot.run.profiles=neon
 |--------|------|:--------:|------|
 | `OPENCODE_API_KEY` | OpenCode Go（OpenCode Console 创建）API Key | ✅ 必填 | `sk-...` |
 | `TAVILY_API_KEY` | Tavily 联网搜索 API Key | ✅ 必填（联网搜索功能） | `tvly-xxxxxx` |
+| `AMAP_KEY` | 高德 Web 服务 Key（国内 POI/地理编码） | ✅ 必填（地图功能） | 高德控制台创建 |
 | `DATABASE_URL` | Neon（PostgreSQL）连接串，仅连 Neon 时用 | ❌ 可选 | `postgresql://user:pass@host/neondb?sslmode=require` |
+
+> Open-Meteo 天气**不需要 Key**；Tavily 仍建议保留，用于海外地点介绍、攻略和实时信息。
 
 ### 模型相关配置（在 `application.yml` 中，非环境变量）
 
@@ -353,6 +359,8 @@ Spring AI 内置两种 `ChatMemoryRepository`：
 - 流式 SSE 对话接口 `GET /api/chat/stream`
 - 用户消息与偏好作为「数据」注入 `PromptTemplate`，防 prompt 注入
 - 联网搜索（Function Calling）：接入 Tavily，模型可自动查景点 / 攻略 / 实时信息
+- 天气工具（Open-Meteo，免 Key，全球当前天气 + 未来 3 天预报；支持中文城市名/坐标，见 §12）
+- 地图工具（高德 Web 服务，中国大陆 POI / 地理编码 / 逆地理编码，GCJ-02 坐标，见 §12）
 - 多轮对话记忆（`ChatMemory` + `MessageChatMemoryAdvisor`，按 `conversationId` 共享 / 隔离上下文；`JdbcChatMemoryRepository` 落库，H2 / Neon 持久化；`MessageWindowChatMemory` 滑动窗口 + 会话过期定时清理，详见 §7）
 - 单元测试（`@MockitoBean` mock 掉 `ChatModel`，测试接口非空 + 工具注册，无需真实调用大模型）
 - 记忆系统测试（会话共享 / 隔离 / 持久化 / 滑动窗口 / 过期清理，见 §7.6）
@@ -362,8 +370,9 @@ Spring AI 内置两种 `ChatMemoryRepository`：
 
 ### 待实现 🚧
 
-- 更多专业工具：天气、汇率、机票/酒店等结构化数据 API（如 `OpenWeatherMap`、`Amadeus`）
+- 更多专业工具：汇率、机票/酒店等结构化数据 API（如 `Amadeus`）
 - 认证鉴权（API Key / JWT）
+- 海外地图 POI（当前个人免费方案：高德仅中国大陆，海外地点走联网搜索）
 - 历史行程持久化（数据库）
 - 前端界面
 - Docker 化部署 / CI
@@ -673,6 +682,57 @@ travel-helper.chat.session-header-enabled: false   # 不需要 x-opencode-sessio
 ```
 
 代码不需要改动。
+
+---
+
+## 12. 天气与地图工具
+
+> **个人非商用项目**：Open-Meteo 免费额度仅限非商业用途；高德个人免费额度也仅限非商业用途。商用请自行购买授权。
+
+### 12.1 选型
+
+| 能力 | 服务 | 免费额度 | Key | 覆盖 |
+|---|---|---|---|---|
+| 天气 | Open-Meteo | 10,000 次/天（非商用） | ❌ 不需要 | 全球 |
+| 地图 | 高德 Web 服务 | 个人认证：基础 LBS 15 万/月、搜索 5,000/月 | ✅ `AMAP_KEY` | 中国大陆 |
+| 海外地点 | Tavily `search` | 见 Tavily 套餐 | ✅ `TAVILY_API_KEY` | 全球（网页信息） |
+
+高德不覆盖海外 POI；模型遇到「东京 / 浅草寺」时改用 `search` 联网搜索。天气则用 Open-Meteo，全球可用。
+
+### 12.2 配置
+
+```yaml
+open-meteo:
+  base-url: https://api.open-meteo.com
+
+amap:
+  key: ${AMAP_KEY:}
+  base-url: https://restapi.amap.com
+```
+
+```powershell
+$env:AMAP_KEY = "你的高德 Web 服务 Key"
+```
+
+> 高德 Key 类型选「Web 服务」，不要用 JS API Key；Key 只放后端。
+
+### 12.3 工具清单
+
+| 工具 | 作用 | 覆盖 |
+|---|---|---|
+| `getWeather` | 城市名 → 当前天气 + 未来 3 天 | 全球；中文名优先，海外建议英文名 |
+| `getWeatherByCoordinates` | 经纬度 → 当前天气 + 未来 3 天 | 全球（WGS-84） |
+| `searchPlace` | 关键词 → POI 名称/地址/坐标 | 中国大陆（GCJ-02） |
+| `geocodeAddress` | 结构化地址 → 坐标 | 中国大陆（GCJ-02） |
+| `reverseGeocode` | 坐标 → 地址 | 中国大陆（GCJ-02） |
+
+### 12.4 注意
+
+- 天气用 **WGS-84**，高德用 **GCJ-02**；混用时要做坐标转换。
+- Open-Meteo 中文 2 字城市名可能匹配不稳：工具会先用 `language=zh`、再用 `en`，并按人口取最大结果；海外建议直接传 `Tokyo`。
+- 建议加缓存：天气 10–30 分钟，POI/地理编码 7–30 天。
+- 高德免费额度有限（搜索 5,000/月），不要每轮聊天都查；模型按需调用。
+- 海外地点不要调高德，直接 `search`。
 
 ---
 

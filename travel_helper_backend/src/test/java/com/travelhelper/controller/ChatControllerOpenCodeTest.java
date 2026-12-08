@@ -17,6 +17,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -82,5 +83,27 @@ class ChatControllerOpenCodeTest {
 
         verify(preferenceExtractionService)
                 .extractAndMergeAsync("dev-user", "conv-9", "我预算改成奢华了");
+    }
+
+    @Test
+    void registersWeatherAndMapTools() throws Exception {
+        when(chatModel.call(any(Prompt.class)))
+                .thenReturn(new ChatResponse(List.of(
+                        new Generation(new AssistantMessage("ok")))));
+
+        mockMvc.perform(get("/api/chat")
+                        .param("message", "你好")
+                        .param("conversationId", "conv-tools"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<Prompt> captor = ArgumentCaptor.forClass(Prompt.class);
+        verify(chatModel).call(captor.capture());
+
+        ChatOptions options = captor.getValue().getOptions();
+        assertThat(options).isInstanceOf(ToolCallingChatOptions.class);
+        assertThat(((ToolCallingChatOptions) options).getToolCallbacks())
+                .extracting(tool -> tool.getToolDefinition().name())
+                .contains("search", "getCurrentTime", "getWeather", "getWeatherByCoordinates",
+                        "searchPlace", "geocodeAddress", "reverseGeocode");
     }
 }
