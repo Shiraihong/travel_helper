@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.slf4j.Logger;
@@ -17,8 +18,8 @@ import org.springframework.web.client.RestClient;
 /**
  * 天气工具：Open-Meteo（免 Key，全球，免费额度仅限非商业用途）。
  *
- * <p>先用 Geocoding API 把城市名解析成经纬度，再查当前天气 + 未来 3 天预报。
- * 中文城市名优先用 language=zh；海外城市建议让模型传英文名（如 Tokyo）。
+ * <p>流程：城市名 → Geocoding API 转经纬度 → Forecast API 的 current_weather。
+ * 中文城市名优先用 language=zh；海外城市建议传英文名（如 Tokyo）。
  */
 @Component
 public class WeatherTools {
@@ -28,31 +29,42 @@ public class WeatherTools {
     private static final String FALLBACK_MESSAGE = "天气服务暂不可用，请稍后再试。";
 
     private final RestClient restClient;
+    private final RestClient geocodingRestClient;
 
-    public WeatherTools(@Qualifier("openMeteoRestClient") RestClient restClient) {
+    public WeatherTools(@Qualifier("openMeteoRestClient") RestClient restClient,
+                        @Qualifier("openMeteoGeocodingRestClient") RestClient geocodingRestClient) {
         this.restClient = restClient;
+        this.geocodingRestClient = geocodingRestClient;
     }
 
-    @Tool(description = "查询城市/景点天气（当前天气 + 未来 3 天预报），数据来自 Open-Meteo，免 Key；"
-            + "支持中文城市名，海外城市建议用英文名（如 Tokyo），可带国家代码。")
+    @Tool(description = "查询城市天气（当前天气 + 未来 3 天预报），数据来自 Open-Meteo，免 Key；"
+            + "支持中文城市名，海外城市建议用英文名；可写成「Tokyo, JP」带国家代码；"
+            + "重名地点（如「朝阳」）会提示补充省份/城市。")
     public String getWeather(
-            @ToolParam(description = "城市名，如 北京、成都、Tokyo；海外城市建议用英文名") String city,
-            @ToolParam(description = "可选，ISO 3166-1 两位国家代码，如 CN、JP", required = false)
-            String countryCode) {
+            @ToolParam(description = "城市名，如 北京、Tokyo；可写成 Tokyo, JP") String city) {
         if (city == null || city.isBlank()) {
             return "请提供城市名，例如「北京」或「Tokyo」。";
         }
 
+        CityQuery query = parseCity(city);
         try {
-            GeoResult location = geocode(city, countryCode);
+            // 第一步：地理编码，城市名 → 经纬度
+            List<GeoResult> candidates = geocodeCandidates(query.name(), query.countryCode());
+            GeoResult location = chooseConfident(candidates);
             if (location == null) {
-                return "未找到城市「" + city + "」。请尝试更完整的名称、英文名（如 Tokyo），"
-                        + "或补充国家代码（如 JP）。";
+                if (candidates.isEmpty()) {
+                    return "未找到城市「" + query.name() + "」。请尝试更完整的名称、英文名（如 Tokyo），"
+                            + "或写成「Tokyo, JP」补充国家代码。";
+                }
+                return ambiguousMessage(query.name(), candidates);
             }
+
+            // 第二步：用经纬度查天气
             WeatherReport report = fetchForecast(location.latitude(), location.longitude());
             return format(location, report);
         }
         catch (Exception e) {
+            // 工具永远不抛异常，避免打断模型的工具调用循环
             log.warn("Open-Meteo 天气查询失败：{}", e.toString());
             return FALLBACK_MESSAGE;
         }
@@ -76,18 +88,108 @@ public class WeatherTools {
         }
     }
 
-    /** 先按中文名查，查不到再按英文名查；同名地点取人口最大的那个。 */
-    private GeoResult geocode(String city, String countryCode) {
+    /** 支持「Tokyo, JP」这种写法：一个入参，内部拆出可选国家代码。 */
+    private CityQuery parseCity(String city) {
+        String trimmed = city.trim();
+        int comma = Math.max(trimmed.lastIndexOf(','), trimmed.lastIndexOf('，'));
+        if (comma > 0 && comma < trimmed.length() - 1) {
+            String suffix = trimmed.substring(comma + 1).trim();
+            if (suffix.matches("[A-Za-z]{2}")) {
+                return new CityQuery(trimmed.substring(0, comma).trim(), suffix.toUpperCase(Locale.ROOT));
+            }
+        }
+        return new CityQuery(trimmed, null);
+    }
+
+    /** 查候选城市：先按中文名，查不到再按英文名。 */
+    private List<GeoResult> geocodeCandidates(String city, String countryCode) {
         List<GeoResult> results = search(city, countryCode, "zh");
         if (results.isEmpty()) {
             results = search(city, countryCode, "en");
         }
         return results.stream()
                 .filter(r -> r.latitude() != null && r.longitude() != null)
-                .max(Comparator
-                        .comparingInt((GeoResult r) -> featureRank(r.feature_code()))
-                        .thenComparingLong(r -> r.population() == null ? 0L : r.population()))
-                .orElse(null);
+                .sorted(rankComparator())
+                .toList();
+    }
+
+    /**
+     * 只有在足够确定时才返回一个候选；否则返回 null，让调用方反问用户。
+     *
+     * <p>判定规则：
+     * <ul>
+     *   <li>首都/一级行政区驻地（PPLC/PPLA）→ 确定；</li>
+     *   <li>地级市（PPLA2）且人口 ≥ 10 万 → 确定；</li>
+     *   <li>人口 ≥ 100 万，或人口是第二名的 5 倍以上 → 确定；</li>
+     *   <li>候选都集中在同一个省、且是行政驻地 → 确定；</li>
+     *   <li>否则视为重名，返回 null。</li>
+     * </ul>
+     */
+    private GeoResult chooseConfident(List<GeoResult> candidates) {
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        if (candidates.size() == 1) {
+            return candidates.get(0);
+        }
+
+        GeoResult top = candidates.get(0);
+        int rank = featureRank(top.feature_code());
+        long population = top.population() == null ? 0L : top.population();
+
+        if (rank >= 4) {
+            return top;
+        }
+        if (rank == 3 && population >= 100_000) {
+            return top;
+        }
+        if (population >= 1_000_000) {
+            return top;
+        }
+
+        long secondPopulation = candidates.get(1).population() == null
+                ? 0L
+                : candidates.get(1).population();
+        if (population > 0 && population >= Math.max(secondPopulation * 5, 100_000)) {
+            return top;
+        }
+
+        long distinctProvinces = candidates.stream()
+                .limit(5)
+                .map(GeoResult::admin1)
+                .filter(Objects::nonNull)
+                .distinct()
+                .count();
+        if (distinctProvinces <= 1 && rank >= 2 && population >= 10_000) {
+            return top;
+        }
+
+        return null;
+    }
+
+    /** 重名时列出前三个候选，让模型/用户补充省份或城市。 */
+    private String ambiguousMessage(String name, List<GeoResult> candidates) {
+        StringBuilder sb = new StringBuilder("「").append(name).append("」可能指多个地点：\n");
+        int index = 1;
+        for (GeoResult candidate : candidates) {
+            if (index > 3) {
+                break;
+            }
+            sb.append(index++).append(". ").append(candidate.name());
+            if (hasText(candidate.admin1())) {
+                sb.append("（").append(candidate.admin1()).append("）");
+            }
+            sb.append("\n");
+        }
+        sb.append("请补充省份/城市，例如「朝阳市」「北京市朝阳区」，或直接提供经纬度。");
+        return sb.toString();
+    }
+
+    private Comparator<GeoResult> rankComparator() {
+        return Comparator
+                .comparingInt((GeoResult r) -> featureRank(r.feature_code()))
+                .thenComparingLong(r -> r.population() == null ? 0L : r.population())
+                .reversed();
     }
 
     /** GeoNames 地名类型：首都 > 一级行政区驻地 > 二级 > 普通地名。 */
@@ -106,7 +208,7 @@ public class WeatherTools {
     }
 
     private List<GeoResult> search(String city, String countryCode, String language) {
-        OpenMeteoGeocodingResponse response = restClient.get()
+        OpenMeteoGeocodingResponse response = geocodingRestClient.get()
                 .uri(uriBuilder -> {
                     uriBuilder.path("/v1/search")
                             .queryParam("name", city)
@@ -129,9 +231,7 @@ public class WeatherTools {
                 .uri(uriBuilder -> uriBuilder.path("/v1/forecast")
                         .queryParam("latitude", latitude)
                         .queryParam("longitude", longitude)
-                        .queryParam("current",
-                                "temperature_2m,apparent_temperature,relative_humidity_2m,"
-                                        + "weather_code,wind_speed_10m")
+                        .queryParam("current_weather", true)
                         .queryParam("daily",
                                 "weather_code,temperature_2m_max,temperature_2m_min,"
                                         + "precipitation_probability_max")
@@ -143,15 +243,21 @@ public class WeatherTools {
                 .retrieve()
                 .body(OpenMeteoForecastResponse.class);
 
-        if (response == null || response.current() == null) {
+        if (response == null || response.current_weather() == null) {
             throw new IllegalStateException("empty forecast response");
         }
-        return new WeatherReport(response.current(), response.daily());
+        return new WeatherReport(response.current_weather(), response.daily());
     }
 
     private String format(GeoResult location, WeatherReport report) {
+        CurrentWeather current = report.currentWeather();
+        String name = hasText(location.name()) ? location.name() : "该地点";
+
         StringBuilder sb = new StringBuilder();
-        sb.append("地点：").append(hasText(location.name()) ? location.name() : "该地点");
+        // 需求要求的“中文友好”首行，例如：东京当前天气：晴，25.0°C
+        sb.append(name).append("当前天气：")
+                .append(weatherText(current.weathercode()))
+                .append("，").append(temp(current.temperature())).append("°C\n");
 
         List<String> adminParts = new ArrayList<>();
         if (hasText(location.admin1())) {
@@ -160,25 +266,24 @@ public class WeatherTools {
         if (hasText(location.country()) && !location.country().equals(location.admin1())) {
             adminParts.add(location.country());
         }
-        if (!adminParts.isEmpty()) {
-            sb.append("（").append(String.join("，", adminParts)).append("）");
+        if (!adminParts.isEmpty() || hasText(location.timezone())) {
+            sb.append("位置：");
+            if (!adminParts.isEmpty()) {
+                sb.append(String.join("，", adminParts));
+            }
+            if (hasText(location.timezone())) {
+                if (!adminParts.isEmpty()) {
+                    sb.append("；");
+                }
+                sb.append("时区 ").append(location.timezone());
+            }
+            sb.append("\n");
         }
-        if (hasText(location.timezone())) {
-            sb.append("，时区：").append(location.timezone());
-        }
-        sb.append("\n");
 
-        Current current = report.current();
-        sb.append("当前：").append(temp(current.temperature_2m())).append("°C，")
-                .append(weatherText(current.weather_code()));
-        if (current.apparent_temperature() != null) {
-            sb.append("，体感 ").append(temp(current.apparent_temperature())).append("°C");
-        }
-        if (current.relative_humidity_2m() != null) {
-            sb.append("，湿度 ").append(Math.round(current.relative_humidity_2m())).append("%");
-        }
-        if (current.wind_speed_10m() != null) {
-            sb.append("，风速 ").append(Math.round(current.wind_speed_10m())).append(" km/h");
+        sb.append("风速：")
+                .append(current.windspeed() == null ? "--" : Math.round(current.windspeed()) + " km/h");
+        if (current.winddirection() != null) {
+            sb.append("，风向：").append(Math.round(current.winddirection())).append("°");
         }
         sb.append("\n");
 
@@ -254,7 +359,10 @@ public class WeatherTools {
         return value != null && !value.isBlank();
     }
 
-    private record WeatherReport(Current current, Daily daily) {
+    private record CityQuery(String name, String countryCode) {
+    }
+
+    private record WeatherReport(CurrentWeather currentWeather, Daily daily) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -267,12 +375,12 @@ public class WeatherTools {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record OpenMeteoForecastResponse(Current current, Daily daily) {
+    public record OpenMeteoForecastResponse(CurrentWeather current_weather, Daily daily) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Current(Double temperature_2m, Double apparent_temperature,
-                   Double relative_humidity_2m, Integer weather_code, Double wind_speed_10m) {
+    public record CurrentWeather(Double temperature, Double windspeed, Double winddirection,
+                          Integer weathercode, Integer is_day, String time) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

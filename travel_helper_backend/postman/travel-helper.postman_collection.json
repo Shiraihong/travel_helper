@@ -1,11 +1,11 @@
 {
   "info": {
     "name": "Travel Helper · 用户偏好 & 聊天",
-    "description": "本地 H2 版接口测试。先设置变量 baseUrl（默认 http://localhost:8080）、userId（默认 dev-user）、conversationId。\n\n注意：\n- 偏好更新推荐用 PATCH；POST 是等价的别名，方便只支持 POST 的客户端。\n- userId 参数仅在 travel-helper.auth.allow-user-id-param=true 时生效（当前开发配置为 true）。\n- 收藏里的请求按顺序执行，即可看到「创建 → 局部更新 → 读取 → 删除」的完整效果。",
+    "description": "本地 H2 版接口测试。先设置变量 baseUrl（默认 http://localhost:8081）、userId（默认 dev-user）、conversationId。\n\n注意：\n- 偏好更新推荐用 PATCH；POST 是等价的别名，方便只支持 POST 的客户端。\n- userId 参数仅在 travel-helper.auth.allow-user-id-param=true 时生效（当前开发配置为 true）。\n- 收藏里的请求按顺序执行，即可看到「创建 → 局部更新 → 读取 → 删除」的完整效果。\n- 12~21 为天气/地图/结构化行程/多轮记忆对话测试，会真实调用模型与外部工具，消耗配额。",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "baseUrl", "value": "http://localhost:8081" },
     { "key": "userId", "value": "dev-user" },
     { "key": "conversationId", "value": "session-A" }
   ],
@@ -171,6 +171,272 @@
         ],
         "url": "{{baseUrl}}/api/chat/stream?message=介绍大阪3天行程&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}",
         "description": "Postman 15+ 可以直接查看 SSE 流；旧版本可能只显示等全部结束。"
+      },
+      "response": []
+    },
+    {
+      "name": "12 对话：天气工具（北京今天天气怎么样）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('has conversationId and non-empty content', function () {",
+              "  pm.expect(json.conversationId).to.be.a('string').and.not.empty;",
+              "  pm.expect(json.content).to.be.a('string').and.not.empty;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=北京今天天气怎么样？&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}-weather",
+        "description": "预期模型调用 getWeather；回复包含温度与天气现象。"
+      },
+      "response": []
+    },
+    {
+      "name": "13 对话：地图工具（故宫在哪里）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('has non-empty content', function () {",
+              "  pm.expect(json.content).to.be.a('string').and.not.empty;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=故宫在哪里？&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}-poi",
+        "description": "预期模型调用 searchPOI(\"故宫\", \"北京\")；回复包含地址与 GCJ-02 坐标。"
+      },
+      "response": []
+    },
+    {
+      "name": "14 对话：泛词美食（北京有什么好吃的）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('has non-empty content', function () {",
+              "  pm.expect(json.content).to.be.a('string').and.not.empty;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=北京有什么好吃的？&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}-food",
+        "description": "预期模型调用 searchPOI(\"好吃的\", \"北京\")，工具内部用 types=050000 + citylimit=true 查询。"
+      },
+      "response": []
+    },
+    {
+      "name": "15 对话：海外地点兜底（浅草寺在哪里）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('has non-empty content', function () {",
+              "  pm.expect(json.content).to.be.a('string').and.not.empty;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=东京浅草寺在哪里？&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}-overseas",
+        "description": "高德不覆盖海外；预期模型改用 search 联网搜索（需要 TAVILY_API_KEY）。"
+      },
+      "response": []
+    },
+    {
+      "name": "16 结构化行程：成都3天怎么玩",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('TripPlan shape with weather and pois', function () {",
+              "  pm.expect(json.destination).to.be.a('string').and.not.empty;",
+              "  pm.expect(json.days).to.be.a('number');",
+              "  pm.expect(json.attractions).to.be.an('array');",
+              "  pm.expect(json.weather).to.be.an('array');",
+              "  pm.expect(json.pois).to.be.an('array');",
+              "});",
+              "pm.test('weather items have expected fields', function () {",
+              "  json.weather.forEach(function (w) {",
+              "    pm.expect(w).to.have.property('weather');",
+              "    pm.expect(w).to.have.property('date');",
+              "    pm.expect(w).to.have.property('tempMin');",
+              "    pm.expect(w).to.have.property('tempMax');",
+              "    pm.expect(w).to.have.property('wind');",
+              "  });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat/trip-plan?message=成都3天怎么玩？",
+        "description": "先调用 WeatherTools + AmapTools，再返回带 weather / pois 的 TripPlan；要求 AMAP_KEY。"
+      },
+      "response": []
+    },
+    {
+      "name": "17 结构化行程：东京3天怎么玩（海外 POI）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('TripPlan shape with weather and pois arrays', function () {",
+              "  pm.expect(json.destination).to.be.a('string').and.not.empty;",
+              "  pm.expect(json.days).to.be.a('number');",
+              "  pm.expect(json.attractions).to.be.an('array');",
+              "  pm.expect(json.weather).to.be.an('array');",
+              "  pm.expect(json.pois).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat/trip-plan?message=东京3天怎么玩？",
+        "description": "天气走 Open-Meteo；海外 POI 高德查不到时模型用 search 兜底；需要 TAVILY_API_KEY。"
+      },
+      "response": []
+    },
+    {
+      "name": "18 多轮记忆第 1 轮：我叫小明，喜欢火锅",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('conversationId echoed', function () {",
+              "  pm.expect(json.conversationId).to.eql(pm.collectionVariables.get('conversationId') + '-memory');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=我叫小明，我喜欢吃火锅&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}-memory",
+        "description": "多轮记忆第 1 轮；固定会话 ID，便于下一轮验证上下文。"
+      },
+      "response": []
+    },
+    {
+      "name": "19 多轮记忆第 2 轮：我刚才说我叫什么？",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('has non-empty content', function () {",
+              "  pm.expect(json.content).to.be.a('string').and.not.empty;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=我刚才说我叫什么名字？喜欢吃什么？&role=travel-advisor&userId={{userId}}&conversationId={{conversationId}}-memory",
+        "description": "与 18 使用相同 conversationId；人工检查回复是否提到「小明」「火锅」。"
+      },
+      "response": []
+    },
+    {
+      "name": "20 旧版纯结构化 TripPlan（不带工具）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const json = pm.response.json();",
+              "pm.test('basic TripPlan fields', function () {",
+              "  pm.expect(json.destination).to.be.a('string').and.not.empty;",
+              "  pm.expect(json.days).to.be.a('number');",
+              "  pm.expect(json.attractions).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat/plan?message=成都3日游",
+        "description": "旧接口保留为「纯结构化输出」示例；weather / pois 允许为空数组（不调用工具）。"
+      },
+      "response": []
+    },
+    {
+      "name": "21 错误角色（应返回 400）",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/chat?message=你好&role=bad-role",
+        "description": "验证未知角色校验：返回 400，错误信息包含「未知的角色: bad-role」。"
       },
       "response": []
     }

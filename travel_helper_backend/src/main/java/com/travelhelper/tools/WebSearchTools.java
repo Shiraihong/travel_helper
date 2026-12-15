@@ -57,7 +57,7 @@ public class WebSearchTools {
     }
 
     @Tool(description = "联网搜索攻略、新闻、实时信息、海外地点介绍等外部知识；返回网页标题、摘要和链接。"
-            + "查询地点地址/坐标请用 searchPlace；查天气请用 getWeather。")
+            + "查询地点地址/坐标请用 searchPOI；查天气请用 getWeather。")
     public String search(@ToolParam(description = "搜索关键词，建议使用中文") String query) {
         if (properties.getApiKey() == null || properties.getApiKey().isBlank()) {
             return "未配置 TAVILY_API_KEY，无法联网搜索。";

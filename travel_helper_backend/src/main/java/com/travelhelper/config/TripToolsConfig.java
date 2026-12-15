@@ -33,6 +33,14 @@ public class TripToolsConfig {
                 .build();
     }
 
+    @Bean("openMeteoGeocodingRestClient")
+    public RestClient openMeteoGeocodingRestClient(OpenMeteoProperties properties) {
+        return RestClient.builder()
+                .baseUrl(properties.getGeocodingBaseUrl())
+                .requestFactory(requestFactory())
+                .build();
+    }
+
     private SimpleClientHttpRequestFactory requestFactory() {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(REQUEST_TIMEOUT);

@@ -1,67 +1,101 @@
 # Travel Helper · 旅行助手后端
 
-一个基于 **Spring Boot 3 + Spring AI** 的智能旅行助手后端，接入大语言模型（OpenCode Go / DeepSeek V4.1 Flash），提供行程规划、美食推荐、翻译等能力。
+> 基于 **Spring Boot 3.5 + Spring AI 1.1** 的智能旅行助手后端：通过 `ChatClient` 接入 OpenCode Go（DeepSeek V4.1 Flash），支持多角色对话、同步/SSE 流式输出、联网搜索、天气与高德地图工具、多轮记忆、用户偏好持久化，以及带天气/POI 的结构化行程输出。
+
+**目录**
+
+- [1. 项目简介](#1-项目简介)
+- [2. 技术栈](#2-技术栈)
+- [3. 架构](#3-架构)
+- [4. 快速开始](#4-快速开始)
+- [5. 配置](#5-配置)
+- [6. API 文档](#6-api-文档)
+- [7. 工具系统](#7-工具系统)
+- [8. 多轮对话记忆](#8-多轮对话记忆)
+- [9. 用户偏好](#9-用户偏好)
+- [10. 结构化行程 TripPlan](#10-结构化行程-tripplan)
+- [11. 测试](#11-测试)
+- [12. 项目结构](#12-项目结构)
+- [13. 已知限制与 Roadmap](#13-已知限制与-roadmap)
+- [14. 常见问题排查](#14-常见问题排查)
+- [15. 开发笔记](#15-开发笔记)
+- [16. 延伸阅读](#16-延伸阅读)
 
 ---
 
 ## 1. 项目简介
 
-Travel Helper 是一个智能旅行助手后端服务。它通过 Spring AI 的 `ChatClient` 接入大语言模型，采用「**角色 system prompt 切换**」的设计——用户通过 `role` 参数切换不同的助手身份，同时把**用户输入与偏好当作“数据”注入固定模板**，避免不可信文本污染 system prompt（防 prompt 注入）。
+Travel Helper 是一个面向个人使用的旅行规划后端。它把大模型、工具调用、记忆和用户偏好组合起来，给出可执行的旅行建议。
 
-**核心特点**
+**核心能力**
 
-- **多角色**：内置 `travel-advisor`（旅游规划）、`food-guide`（美食推荐）、`translator`（翻译），角色提示词在 `application.yml` 中集中配置，可自由扩展。
-- **双模式输出**：同步一次性回复（`.call()`）与流式逐块输出（`.stream()` + SSE）两种接口。
-- **安全边界**：system prompt 只来自受信任的配置文件；用户消息与偏好仅作为数据变量注入。
-- **天气/地图工具**：Open-Meteo（免 Key，全球天气）+ 高德（中国大陆 POI/地理编码），模型按需调用。
+- **多角色对话**：`travel-advisor`（旅行规划）、`food-guide`（美食推荐）、`translator`（翻译）；提示词集中配置在 `application.yml`，可自由扩展。
+- **同步 + 流式**：`GET /api/chat` 一次性返回；`GET /api/chat/stream` 通过 SSE 逐块推送。
+- **工具调用**：Tavily 联网搜索、Open-Meteo 天气、高德地图 POI/地理编码/逆地理编码，模型按需调用。
+- **结构化行程**：`GET /api/chat/trip-plan` 先调用天气/地图工具，再用 `.entity(TripPlan.class)` 返回带 `weather` / `pois` 的 JSON。
+- **多轮记忆**：按 `conversationId` 共享/隔离上下文，JDBC 落库到 H2 或 Neon，滑动窗口 + 定时清理过期会话。
+- **用户偏好**：主表 + 兴趣/忌口子表；PATCH 合并更新；聊天自动注入；聊天后异步抽取新偏好。
+- **安全边界**：system prompt 只来自受信任配置；用户消息、临时偏好和已保存偏好仅作为数据变量注入模板，降低 prompt 注入风险。
+- **测试与文档**：JUnit/Mockito/MockMvc 单元测试、Postman 集合（含对话式工具测试）、完整测试方案。
 
 ---
 
 ## 2. 技术栈
 
-| 类别 | 技术 | 版本 |
-|------|------|------|
+| 类别 | 技术 | 版本 / 说明 |
+|------|------|-------------|
 | 语言 | Java | 21 |
 | 框架 | Spring Boot | 3.5.15 |
 | AI 框架 | Spring AI | 1.1.8 |
-| 模型接入 | spring-ai-starter-model-openai（兼容 OpenAI 协议） | 1.1.8 |
-| 大模型 | DeepSeek V4.1 Flash（OpenCode Go，OpenAI 兼容端点） | - |
-| 构建工具 | Maven | 3.9+ |
-| 测试 | JUnit 5 + Mockito + Spring Test + MockMvc + AssertJ | - |
+| 模型接入 | `spring-ai-starter-model-openai` | OpenAI 兼容协议 |
+| 大模型 | DeepSeek V4.1 Flash | 通过 OpenCode Go 接入 |
+| 数据库 | H2（默认）/ Neon PostgreSQL（可选） | JPA + Hibernate + Spring AI JDBC ChatMemory |
+| 天气 | Open-Meteo | 免 Key，非商用免费 |
+| 地图 | 高德 Web 服务 | 中国大陆 POI / 地理编码 / 逆地理编码 |
+| 联网搜索 | Tavily Search API | 海外地点、实时信息、攻略 |
+| 构建 | Maven | 3.9+ |
+| 测试 | JUnit 5 + Mockito + Spring Test + MockMvc + AssertJ | 外部 HTTP 用 `MockRestServiceServer` 拦截 |
 
 ---
 
-## 3. 架构图
+## 3. 架构
 
-### 组件架构
+### 3.1 组件架构
 
 ```mermaid
 flowchart LR
-    subgraph Client[客户端]
-        FE[前端 / curl / 浏览器]
-    end
+    FE[客户端 / curl / Postman]
 
     subgraph Backend[Spring Boot 后端]
-        Ctrl[ChatController<br/>GET /api/chat<br/>GET /api/chat/stream]
+        Ctrl[ChatController<br/>/api/chat, /stream, /trip-plan, /plan]
+        PrefCtrl[UserPreferenceController<br/>/api/preferences]
         CC[Spring AI ChatClient]
-        CM[ChatModel<br/>OpenAiChatModel]
-        Props[ChatProperties<br/>roles 配置]
+        CM[OpenAiChatModel<br/>ToolCallingManager]
+        Tools[工具集<br/>getWeather / searchPOI / search ...]
+        Mem[ChatMemory<br/>MessageWindowChatMemory]
+        Pref[UserPreferenceService<br/>异步偏好抽取]
+        DB[(H2 / Neon)]
     end
 
     LLM[(OpenCode Go<br/>DeepSeek V4.1 Flash)]
+    Weather[(Open-Meteo)]
+    Amap[(高德地图)]
+    Tavily[(Tavily)]
 
-    FE -->|HTTP GET| Ctrl
-    Props -->|role -> system prompt| Ctrl
-    Ctrl -->|组装 Prompt, call / stream| CC
-    CC -->|ChatOptions + messages| CM
-    CM -->|OpenAI 兼容协议| LLM
-    LLM -->|ChatResponse| CM
-    CM -->|content / Flux| CC
-    CC -->|文本 / SSE| Ctrl
-    Ctrl -->|text/plain / text/event-stream| FE
+    FE -->|HTTP| Ctrl
+    FE -->|HTTP| PrefCtrl
+    Ctrl --> CC
+    CC --> CM --> LLM
+    CM <-->|tool_calls| Tools
+    Tools --> Weather
+    Tools --> Amap
+    Tools --> Tavily
+    Ctrl --> Mem --> DB
+    Ctrl --> Pref --> DB
+    PrefCtrl --> Pref
 ```
 
-### 一次请求的时序
+### 3.2 一次同步请求的时序
 
 ```mermaid
 sequenceDiagram
@@ -69,99 +103,158 @@ sequenceDiagram
     participant C as 客户端
     participant Ctrl as ChatController
     participant CC as ChatClient
-    participant M as ChatModel
+    participant CM as OpenAiChatModel
+    participant T as 工具
     participant L as OpenCode Go
 
-    C->>Ctrl: GET /api/chat?message=&role=&prefs=
-    Ctrl->>Ctrl: 根据 role 取 system prompt，用 PromptTemplate 组装 user 消息
-    Ctrl->>CC: prompt().user(...).call().content()
-    CC->>M: call(Prompt)
-    M->>L: OpenAI 兼容请求 + x-opencode-session
-    L-->>M: ChatResponse
-    M-->>CC: ChatResponse
-    CC-->>Ctrl: 文本内容
-    Ctrl-->>C: 200 text/plain
+    C->>Ctrl: GET /api/chat?message=&role=&conversationId=&userId=
+    Ctrl->>Ctrl: role → system prompt；拼接用户数据模板；读取已保存偏好
+    Ctrl->>CC: prompt(...).call().content()
+    CC->>CM: call(Prompt + tools + memory advisor)
+    CM->>L: OpenAI 兼容请求 + x-opencode-session
+    L-->>CM: tool_calls（可选）
+    CM->>T: 反射执行 @Tool 方法
+    T-->>CM: 工具结果文本
+    CM->>L: 回填工具结果并再次请求
+    L-->>CM: 最终 ChatResponse
+    CM-->>CC: 文本内容
+    CC-->>Ctrl: content
+    Ctrl-->>C: 200 JSON {conversationId, content}；异步抽取偏好
 ```
 
 ---
 
-## 4. 本地运行步骤
+## 4. 快速开始
 
-### 前置条件
+### 4.1 前置条件
 
-- **JDK 21**（必须；Spring Boot 3.5 / Java 文本块等语法要求 21，JDK 8 会编译失败）
+- **JDK 21**（必须；Spring Boot 3.5 / 文本块等语法要求 21，JDK 8 会编译失败）
 - Maven 3.9+
-- 一个可用的 OpenCode Go API Key
+- OpenCode Go API Key（必填）
+- Tavily API Key（联网搜索/海外地点功能需要）
+- 高德 Web 服务 Key（中国大陆地图功能需要）
+- Open-Meteo **不需要 Key**
 
-> **注意**：如果在 IDEA 中构建时报「`unclosed string literal`」「`source 8 不支持文本块`」之类的错误，通常是 Maven Runner 用了 JDK 8。请在
-> `Settings → Build → Build Tools → Maven → Runner` 选择 JDK 21，并确认 `Project SDK` 也是 21。
+> IDEA 中若报 `unclosed string literal` / `source 8 不支持文本块`，通常是 Maven Runner 使用了 JDK 8。请在 `Settings → Build Tools → Maven → Runner` 和 `Project SDK` 中都选择 JDK 21。
 
-### 步骤
+### 4.2 设置环境变量并启动
+
+```powershell
+# PowerShell
+$env:OPENCODE_API_KEY = "你的 OpenCode Go API Key"
+$env:TAVILY_API_KEY   = "你的 Tavily API Key"
+$env:AMAP_KEY         = "你的高德 Web 服务 Key"
+
+mvn spring-boot:run
+```
 
 ```bash
-# 1. 设置环境变量（Windows PowerShell）
-$env:OPENCODE_API_KEY = "你的 OpenCode Go API Key"
-$env:TAVILY_API_KEY = "你的 Tavily API Key"
-$env:AMAP_KEY = "你的高德 Web 服务 Key"
-
 # macOS / Linux
 export OPENCODE_API_KEY="你的 OpenCode Go API Key"
 export TAVILY_API_KEY="你的 Tavily API Key"
 export AMAP_KEY="你的高德 Web 服务 Key"
 
-# 2. 启动
 mvn spring-boot:run
-
-# 3. 验证
-curl "http://localhost:8080/api/chat?message=你好"
 ```
 
-启动成功后默认端口 **8080**。
+启动成功后默认端口 **8081**（`application.yml` 的 `server.port`）。
 
-### 数据库：默认 H2，可选连 Neon（PostgreSQL）
-
-已接入 JDBC + HikariCP。默认使用**本地 H2 文件库**（`./data/travelhelper`，跨重启保留），**无需任何环境变量**，离线也能跑开发与测试；数据库文件在 `data/` 目录，已加入 `.gitignore`。
-
-多轮对话记忆由 `JdbcChatMemoryRepository` 落库到 `SPRING_AI_CHAT_MEMORY` 表（外层 `MessageWindowChatMemory` 做滑动窗口）：H2 文件库与 Neon 都跨重启保留（详见 §7 多轮对话）。
-
-想连 Neon（在家 / 有外网时），激活 `neon` profile 并设置 `DATABASE_URL`（`application-neon.yml` 会自动补 `jdbc:` 前缀）：
+验证：
 
 ```bash
-# PowerShell
-$env:DATABASE_URL = "postgresql://user:password@host/neondb?sslmode=require"
-mvn spring-boot:run -Dspring-boot.run.profiles=neon
-
-# macOS / Linux
-# export DATABASE_URL='postgresql://user:password@host/neondb?sslmode=require'
-# SPRING_PROFILES_ACTIVE=neon mvn spring-boot:run
+curl "http://localhost:8081/api/chat?message=你好"
 ```
 
-相关冒烟测试：`DatasourceSmokeTest` 验证 H2（始终绿）；`NeonSmokeTest` 仅在设置了 `DATABASE_URL` 时真正连 Neon，否则自动跳过。
+### 4.3 数据库：默认 H2，可选 Neon
+
+已接入 JDBC + HikariCP。
+
+- **默认**：本地 H2 文件库 `./data/travelhelper`，跨重启保留，无需环境变量；数据库文件在 `data/`，已加入 `.gitignore`。
+- **多轮记忆**：由 `JdbcChatMemoryRepository` 写入 `SPRING_AI_CHAT_MEMORY` 表，外层 `MessageWindowChatMemory` 做滑动窗口。
+- **偏好表**：JPA/Hibernate `ddl-auto=update` 自动建表。
+
+需要连接 Neon / PostgreSQL 时，激活 `neon` profile：
+
+```powershell
+$env:DATABASE_URL = "postgresql://user:password@host/neondb?sslmode=require"
+mvn spring-boot:run -Dspring-boot.run.profiles=neon
+```
+
+`application-neon.yml` 会自动补 `jdbc:` 前缀。冒烟测试：`DatasourceSmokeTest` 验证 H2；`NeonSmokeTest` 仅在设置了 `DATABASE_URL` 时运行，否则跳过。
+
+### 4.4 H2 Web 控制台
+
+启动后打开 `http://localhost:8081/h2-console`：
+
+| 项 | 值 |
+|---|---|
+| JDBC URL | `jdbc:h2:file:./data/travelhelper` |
+| User Name | 留空（先把默认的 `sa` 删掉） |
+| Password | 留空 |
+
+常用 SQL：
+
+```sql
+SELECT * FROM USER_PREFERENCE;
+SELECT * FROM USER_PREFERENCE_INTEREST;
+SELECT * FROM USER_PREFERENCE_DIETARY;
+SELECT * FROM SPRING_AI_CHAT_MEMORY ORDER BY "timestamp" DESC LIMIT 20;
+```
+
+注意：
+
+- 控制台运行在应用进程内，可直接连同一个文件库；
+- `web-allow-others: false` 只允许本机访问；它没有登录鉴权，**生产环境必须 `enabled: false`**；
+- 外部工具（如 DBeaver）在应用运行时连同一文件，需要改成 `jdbc:h2:file:./data/travelhelper;AUTO_SERVER=TRUE`；
+- 表/字段中文注释由实体上的 Hibernate `@Comment` 生成，新建表自动带上；旧库可在控制台执行 `src/main/resources/db/comment-user-preference-h2.sql` 补齐。
+
+### 4.5 Postman
+
+导入 `travel_helper_backend/postman/travel-helper.postman_collection.json`，集合变量默认：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `baseUrl` | `http://localhost:8081` | 服务地址 |
+| `userId` | `dev-user` | 开发期用户标识 |
+| `conversationId` | `session-A` | 多轮记忆会话 ID |
+
+请求共 22 个（编号 01~21，含 04b）：01~11 覆盖偏好与基础聊天，12~21 覆盖天气/地图/结构化行程/多轮记忆/错误码，并内置 Tests 断言。详见 [postman/README.md](travel_helper_backend/postman/README.md)。
 
 ---
 
-## 5. 环境变量说明
+## 5. 配置
+
+### 5.1 环境变量
 
 | 变量名 | 说明 | 是否必填 | 示例 |
 |--------|------|:--------:|------|
-| `OPENCODE_API_KEY` | OpenCode Go（OpenCode Console 创建）API Key | ✅ 必填 | `sk-...` |
-| `TAVILY_API_KEY` | Tavily 联网搜索 API Key | ✅ 必填（联网搜索功能） | `tvly-xxxxxx` |
-| `AMAP_KEY` | 高德 Web 服务 Key（国内 POI/地理编码） | ✅ 必填（地图功能） | 高德控制台创建 |
-| `DATABASE_URL` | Neon（PostgreSQL）连接串，仅连 Neon 时用 | ❌ 可选 | `postgresql://user:pass@host/neondb?sslmode=require` |
+| `OPENCODE_API_KEY` | OpenCode Go API Key | ✅ 必填 | `sk-...` |
+| `TAVILY_API_KEY` | Tavily 联网搜索 Key | 推荐（海外/实时信息） | `tvly-xxxxxx` |
+| `AMAP_KEY` | 高德 **Web 服务** Key | 推荐（中国大陆地图） | 高德控制台创建 |
+| `DATABASE_URL` | Neon PostgreSQL 连接串 | ❌ 仅 `neon` profile | `postgresql://user:pass@host/neondb?sslmode=require` |
 
-> Open-Meteo 天气**不需要 Key**；Tavily 仍建议保留，用于海外地点介绍、攻略和实时信息。
+> 高德 Key 类型选「Web 服务」，不要用 JS API Key；所有 Key 只放后端环境变量。
 
-### 模型相关配置（在 `application.yml` 中，非环境变量）
+### 5.2 `application.yml` 关键配置
 
-| 配置项 | 当前值 | 说明 |
-|--------|--------|------|
-| `spring.ai.openai.base-url` | `https://opencode.ai/inference/go/openai` | OpenCode Go 的 OpenAI 兼容入口 |
+| 配置项 | 当前值 / 默认值 | 说明 |
+|--------|----------------|------|
+| `server.port` | `8081` | 服务端口 |
+| `spring.ai.openai.base-url` | `https://opencode.ai/inference/go/openai` | OpenCode Go OpenAI 兼容入口 |
 | `spring.ai.openai.chat.completions-path` | `/v1/chat/completions` | 完整地址 = base-url + 该路径 |
-| `spring.ai.openai.chat.options.model` | `deepseek-v4.1-flash` | 模型名（Go 通道） |
-| `travel-helper.chat.session-header-enabled` | `true` | 给 Go 通道追加 `x-opencode-session`，否则 400 MissingSessionID |
-| `server.port` | `8080` | 服务端口 |
-| `travel-helper.memory.max-messages` | `20` | 多轮记忆：每个会话保留的最大消息条数（滑动窗口大小） |
-| `travel-helper.memory.expire-days` | `7` | 会话过期天数：超过 N 天没活动会被每天凌晨的定时任务清理 |
+| `spring.ai.openai.chat.options.model` | `deepseek-v4.1-flash` | 模型名 |
+| `travel-helper.chat.session-header-enabled` | `true` | 追加 `x-opencode-session`，否则 Go 通道 400 |
+| `travel-helper.memory.max-messages` | `20` | 每个会话保留的最大消息条数 |
+| `travel-helper.memory.expire-days` | `7` | 会话过期天数（每天 02:00 清理） |
+| `travel-helper.preference.extract-from-chat.enabled` | `true` | 聊天后异步抽取偏好 |
+| `travel-helper.auth.dev-user-id` | `dev-user` | 本地开发兜底用户 |
+| `travel-helper.auth.allow-user-id-param` | `true` | 开发期允许 `?userId=`，上线应关闭 |
+| `open-meteo.base-url` | `https://api.open-meteo.com` | 天气预报接口域名 |
+| `open-meteo.geocoding-base-url` | `https://geocoding-api.open-meteo.com` | 城市地理编码独立域名（**不能用错**） |
+| `amap.base-url` | `https://restapi.amap.com` | 高德 Web 服务 |
+| `tavily.base-url` | `https://api.tavily.com` | Tavily 搜索 |
+
+> SSE 超时时间在 `ChatController.SSE_TIMEOUT_MS` 中设置为 **180 秒**，用于兼容模型 + 多轮工具调用的耗时。
 
 ---
 
@@ -176,81 +269,299 @@ mvn spring-boot:run -Dspring-boot.run.profiles=neon
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|:----:|------|
 | `message` | string | ✅ | 用户问题 |
-| `role` | string | ❌ | 角色：`travel-advisor` / `food-guide` / `translator`；不传则不带 system prompt |
-| `prefs` | string | ❌ | 用户偏好（出发地、天数、预算、人数、兴趣等），作为数据注入模板 |
-| `conversationId` | string | ❌ | 多轮记忆会话 ID：同一 ID 共享历史上下文、不同 ID 隔离；不传则后端自动生成 UUID 并在响应中返回 |
-| `userId` | string | ❌ | 用户标识：用于读取已保存的跨会话偏好；不传则用认证主体或 `dev-user-id` 兜底 |
+| `role` | string | ❌ | `travel-advisor` / `food-guide` / `translator`；不传则不带 system prompt |
+| `prefs` | string | ❌ | 本次请求的临时偏好，作为数据注入，不写回库 |
+| `conversationId` | string | ❌ | 多轮记忆会话 ID；不传则生成 UUID 并在响应中返回 |
+| `userId` | string | ❌ | 用户标识，用于读取跨会话偏好；不传则用认证主体或 `dev-user-id` |
 
-**响应**：`200`，`Content-Type: application/json`，返回 `conversationId`（会话 ID，不传时后端自动生成）与 `content`（AI 回复文本）：
+**响应**：`200 application/json`
 
 ```json
-{"conversationId": "6b8e...-uuid", "content": "AI 回复文本"}
+{
+  "conversationId": "6b8e...-uuid",
+  "content": "AI 回复文本"
+}
 ```
 
 **示例**
 
 ```bash
 # 不带角色
-curl "http://localhost:8080/api/chat?message=推荐一个成都3日游行程"
+curl "http://localhost:8081/api/chat?message=推荐一个成都3日游行程"
 
-# 带角色 + 偏好
-curl "http://localhost:8080/api/chat?message=帮我规划行程&role=travel-advisor&prefs=出发地北京,3天,预算2000,2人,喜欢美食"
-```
+# 带角色 + 临时偏好
+curl "http://localhost:8081/api/chat?message=帮我规划行程&role=travel-advisor&prefs=出发地北京,3天,预算2000,2人,喜欢美食"
 
-多轮对话示例（同一 `conversationId` 共享上下文）：
-
-```bash
-curl "http://localhost:8080/api/chat?message=我想去东京玩3天&role=travel-advisor&conversationId=user-1"
-curl "http://localhost:8080/api/chat?message=那第二天怎么安排&conversationId=user-1"
+# 多轮对话：同一 conversationId 共享上下文
+curl "http://localhost:8081/api/chat?message=我想去东京玩3天&role=travel-advisor&conversationId=user-1"
+curl "http://localhost:8081/api/chat?message=那第二天怎么安排&conversationId=user-1"
 ```
 
 ### 6.2 流式对话 `GET /api/chat/stream`
 
 以 SSE（Server-Sent Events）逐块推送回复。
 
-**请求参数**：与 `/api/chat` 完全一致。
+- 请求参数与 `/api/chat` 一致。
+- 响应 `Content-Type: text/event-stream`。
+- **SSE 超时 3 分钟**：超时、客户端断开或上游异常时，后端取消 Reactor 上游订阅，发送 `event: error` 后正常结束连接，不再抛 `AsyncRequestTimeoutException`。
 
-**响应**：`Content-Type: text/event-stream`，逐块返回 AI 回复。
+正常数据格式：
+
+```text
+data: 你好
+data: ，这是成都行程建议……
+```
+
+超时/失败时会收到：
+
+```text
+event:error
+data:回复超时，请稍后重试。
+```
 
 **示例**
 
 ```bash
-curl -N "http://localhost:8080/api/chat/stream?message=介绍大阪3天行程&role=travel-advisor"
+curl -N "http://localhost:8081/api/chat/stream?message=介绍大阪3天行程&role=travel-advisor"
 ```
 
-### 错误情况
+### 6.3 结构化行程 `GET /api/chat/trip-plan`
 
-| 状态码 | 说明 |
+先让模型调用 `WeatherTools` / `AmapTools`（海外 POI 走 `search`），再综合工具结果，用 `.entity(TripPlan.class)` 返回结构化行程对象。
+
+**请求参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `message` | string | ✅ | 用户问题，如「成都3天怎么玩」 |
+
+**响应**：`200 application/json`
+
+```json
+{
+  "destination": "成都",
+  "days": 3,
+  "attractions": ["宽窄巷子", "熊猫基地"],
+  "weather": [
+    {
+      "date": "2026-12-15",
+      "weather": "多云",
+      "tempMin": 5.0,
+      "tempMax": 12.0,
+      "wind": "微风"
+    }
+  ],
+  "pois": [
+    {
+      "name": "宽窄巷子",
+      "address": "四川省成都市青羊区金河路口",
+      "type": "景点",
+      "location": "104.053,30.663"
+    }
+  ]
+}
+```
+
+字段说明：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `destination` | string | 目的地城市 |
+| `days` | integer | 行程天数；用户未说明时由模型给合理默认值 |
+| `attractions` | string[] | 推荐景点名称 |
+| `weather` | object[] | 天气数组：`date / weather / tempMin / tempMax / wind` |
+| `pois` | object[] | POI 数组：`name / address / type / location` |
+
+说明：
+
+- `location` 为「经度,纬度」；高德来源为 **GCJ-02**，没有坐标时为空；
+- 高德仅覆盖中国大陆，海外 POI（东京/浅草寺）由工具提示模型改用 `search` 联网搜索；
+- 天气/POI 工具失败或无数据时对应数组返回 `[]`，不编造；
+- `TripPlan` 构造时自动把 `null` 集合转成空数组，避免响应出现 `null`。
+
+### 6.4 旧版纯结构化输出 `GET /api/chat/plan`
+
+不调用工具、不带记忆 advisor 的纯净 `ChatClient`，仅用于演示 `.responseEntity(TripPlan.class)` 结构化输出。响应同样包含 `TripPlan` 字段，但 `weather` / `pois` 允许为空数组。
+
+```bash
+curl "http://localhost:8081/api/chat/plan?message=成都3日游"
+```
+
+### 6.5 用户偏好接口 `/api/preferences`
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/api/preferences?userId=dev-user` | 读取偏好；无记录返回空视图（不是 404） |
+| `PATCH` | `/api/preferences?userId=&conversationId=` | 合并更新（推荐）；无记录自动创建 |
+| `POST` | `/api/preferences?userId=&conversationId=` | 与 PATCH 完全一致的别名 |
+| `DELETE` | `/api/preferences?userId=` | 删除该用户全部偏好，返回 `204` |
+
+**请求体字段（`PreferencePatch`）**
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `departureCity` / `destinationCity` | string | 出发地 / 目的地 |
+| `pace` | enum | `RELAXED` / `BALANCED` / `PACKED` |
+| `companionType` | enum | `SOLO` / `COUPLE` / `FAMILY` / `FRIENDS` / `COLLEAGUES` |
+| `adultCount` / `childCount` | integer | 成人数 / 儿童数 |
+| `budgetLevel` | enum | `ECONOMY` / `COMFORT` / `LUXURY` |
+| `budgetNote` | string | 预算补充说明（如「不含机票」） |
+| `interests` / `dietary` | string[] | 兴趣 / 忌口 |
+| `clearFields` | string[] | 清空标量：`departureCity` / `destinationCity` / `pace` / `companion` / `budget` |
+
+**合并语义：null / [] / clearFields 三态**
+
+| 输入 | 行为 |
+|---|---|
+| 标量 `null` 或不传 | 不改（本轮没提） |
+| 集合 `null` 或不传 | 不改 |
+| 集合 `[]` | 清空该集合 |
+| 集合 `[a,b]` | 整体替换 |
+| `clearFields: ["budget"]` | 清空对应标量 |
+
+**示例**
+
+```powershell
+# 读取
+curl.exe "http://localhost:8081/api/preferences?userId=dev-user"
+
+# 合并更新
+curl.exe -X PATCH "http://localhost:8081/api/preferences?userId=dev-user&conversationId=session-A" `
+  -H "Content-Type: application/json" `
+  -d '{"departureCity":"北京","destinationCity":"東京","pace":"RELAXED","budgetLevel":"COMFORT","interests":["美食"],"dietary":["不吃辣"]}'
+
+# 只改预算（其他字段保留）
+curl.exe -X PATCH "http://localhost:8081/api/preferences?userId=dev-user" `
+  -H "Content-Type: application/json" -d '{"budgetLevel":"LUXURY"}'
+
+# 清空节奏和预算
+curl.exe -X PATCH "http://localhost:8081/api/preferences?userId=dev-user" `
+  -H "Content-Type: application/json" -d '{"clearFields":["pace","budget"]}'
+
+# 删除
+curl.exe -X DELETE "http://localhost:8081/api/preferences?userId=dev-user"
+```
+
+### 6.6 错误响应
+
+| 状态码 | 场景 |
 |:------:|------|
-| 400 | `role` 不存在（`未知的角色: xxx`） |
-| 500 | 模型调用异常 / 未配置 API Key 等 |
+| `400` | `role` 不存在（`未知的角色: xxx`）；请求参数缺失 |
+| `500` | 模型调用异常 / 未配置 API Key 等 |
+| SSE `event:error` | 流式回复超时或上游失败；连接仍会正常结束 |
 
 ---
 
-## 7. 多轮对话（记忆）
+## 7. 工具系统
 
-多轮对话让模型「记住上文」。本节说明本项目记忆系统的实现机制、会话 ID 设计、持久化选型、上下文裁剪策略、过期清理与测试方法。
+### 7.1 工具清单
 
-### 7.1 Spring AI 的 ChatMemory 机制
+| 工具 | 作用 | 数据源 | 覆盖 / 坐标系 |
+|---|---|---|---|
+| `search` | 联网搜索攻略、实时信息、海外地点 | Tavily | 全球 |
+| `getCurrentTime` | 当前日期时间 | 本地 | - |
+| `getWeather` | 城市名 → 当前天气 + 未来 3 天 | Open-Meteo | 全球（WGS-84） |
+| `getWeatherByCoordinates` | 经纬度 → 当前天气 + 未来 3 天 | Open-Meteo | 全球（WGS-84） |
+| `searchPOI` | 关键词/泛词 → 前 3 条 POI | 高德 | 中国大陆（GCJ-02） |
+| `geocodeAddress` | 结构化地址 → 坐标 | 高德 | 中国大陆（GCJ-02） |
+| `reverseGeocode` | 坐标 → 地址 | 高德 | 中国大陆（GCJ-02） |
 
-Spring AI 用两层抽象组织「聊天记忆」：
+工具注册情况：
+
+- `chatClient`（`/api/chat`、`/api/chat/stream`）：`search`、`getCurrentTime`、`getWeather`、`getWeatherByCoordinates`、`searchPOI`、`geocodeAddress`、`reverseGeocode`；
+- `tripPlanChatClient`（`/api/chat/trip-plan`）：`search`、`getWeather`、`getWeatherByCoordinates`、`searchPOI`、`geocodeAddress`、`reverseGeocode`；
+- `plainChatClient`（`/api/chat/plan`）：不注册工具。
+
+### 7.2 天气：Open-Meteo
+
+Open-Meteo 免 Key，但免费额度仅限**非商业用途**。它有两个不同域名，配置和代码已分开：
+
+```yaml
+open-meteo:
+  # 天气预报
+  base-url: https://api.open-meteo.com
+  # 城市地理编码（独立域名，用错会 404）
+  geocoding-base-url: https://geocoding-api.open-meteo.com
+```
+
+流程：
+
+1. `getWeather(city)`：城市名先走 `geocoding-api.open-meteo.com/v1/search`，拿到经纬度；
+2. 再用 `api.open-meteo.com/v1/forecast` 查 `current_weather` 和未来 3 天预报；
+3. 输出中文友好文本，包含天气现象、温度、风速/风向、未来 3 天和降水概率。
+
+细节：
+
+- 支持「`Tokyo, JP`」写法拆分国家代码；
+- 中文名查不到时自动尝试英文名；
+- 重名地点（如「朝阳」）不强行猜测，返回候选并要求补充省份/城市；
+- `getWeatherByCoordinates` 使用 WGS-84 坐标，直接查预报；
+- 任何异常都返回友好兜底文案，不向模型抛异常。
+
+### 7.3 地图：高德 Web 服务
+
+高德仅覆盖中国大陆，坐标系为 **GCJ-02**；免费额度有限（个人认证：基础 LBS 15 万/月、搜索 5,000/月），请按需调用。
+
+`searchPOI(keyword, city)` 规则：
+
+- 具体地点（如「故宫」「宽窄巷子」）走 `keywords`，`city` 可选；
+- 泛词必须带 `city`，工具会映射为高德 `types` 并用 `citylimit=true` 严格限制城市：
+
+| 泛词 | 高德 `types` |
+|---|---|
+| 好吃的 / 美食 / 餐厅 / 饭店 / 餐馆 / 吃饭 / 小吃 | `050000`（餐饮服务） |
+| 景点 / 风景 / 好玩 / 旅游景点 / 景区 | `110000`（风景名胜） |
+| 酒店 / 住宿 / 宾馆 / 旅馆 / 民宿 | `100000`（住宿服务） |
+
+- 泛词不带 `city` 时，工具直接提示「请补充城市」，不浪费 API 调用；
+- 只取 `offset=3` 前 3 条，`extensions=base` 精简上下文；
+- 高德返回空结果且带候选城市时，提示补充城市；否则返回「未找到」并提示海外地点改用 `search`。
+
+**QPS / 错误处理**
+
+高德限流通常不是 HTTP 429，而是 **HTTP 200 + JSON `status=0`**，通过 `infocode` 判断：
+
+- 可重试：`10014`、`10015`、`10016`、`10019`、`10020`、`10021`、`10029`，以及网关层 HTTP 429/503；
+- 工具内部最多额外重试 2 次，退避 500ms、1000ms；
+- 仍失败返回「QPS 超限，请稍后再试」等友好文本，不抛异常；
+- `10004`（每分钟过频）、`10003/10044/10045`（日额度用完）、Key/权限/余额问题不重试，直接返回对应提示。
+
+**海外地点**
+
+高德不覆盖东京、浅草寺等海外地点。系统提示词要求模型遇到海外 POI 改用 `search` 联网搜索；若误调 `searchPOI`，工具也会返回提示。
+
+### 7.4 联网搜索：Tavily
+
+- 5 秒独立超时（只作用于 `tavilySearchRestClient`，不影响 LLM HTTP 客户端）；
+- 失败最多额外重试 2 次，每次间隔 1 秒；
+- 最多返回 5 条结果：标题、链接、250 字以内摘要；
+- 按域名去重并保留 score 最高的一条，过滤 `score < 0.5` 的低相关结果；
+- 空结果返回「未找到相关内容」；最终失败返回友好兜底，让模型如实说明而非编造；
+- 未配置 `TAVILY_API_KEY` 时直接提示。
+
+### 7.5 工具容错原则
+
+- 工具方法**永不抛异常**，内部 `catch` 并返回可读文本，避免打断 tool-calling 循环；
+- 区分瞬时错误（限流/超时/5xx，可有限重试）与确定性错误（参数非法/Key 无效/额度用完，不重试）；
+- 空结果不机械重试，优先提示改写关键词或补充城市；
+- 重试要克制：按次计费的 API，每次重试都在消耗额度。
+
+---
+
+## 8. 多轮对话记忆
+
+### 8.1 Spring AI ChatMemory 机制
 
 | 接口 / 类 | 职责 |
 |---|---|
-| `ChatMemory` | 面向使用方的高层接口：`add(conversationId, Message)`、`add(conversationId, List<Message>)`、`get(conversationId)`、`clear(conversationId)` |
-| `ChatMemoryRepository` | 面向存储的底层接口：`findConversationIds()`、`findByConversationId()`、`saveAll()`、`deleteByConversationId()` |
-| `MessageWindowChatMemory` | `ChatMemory` 的实现类，包装一个 repository 并施加「最近 N 条」滑动窗口 |
-| `MessageChatMemoryAdvisor` | Advisor 拦截器，在模型调用前后读写记忆 |
+| `ChatMemory` | 面向使用方：`add(conversationId, Message)`、`get(conversationId)`、`clear(conversationId)` |
+| `ChatMemoryRepository` | 底层存储：`findConversationIds()`、`findByConversationId()`、`saveAll()`、`deleteByConversationId()` |
+| `MessageWindowChatMemory` | 包装 repository，施加「最近 N 条」滑动窗口 |
+| `MessageChatMemoryAdvisor` | 拦截调用：调用前读历史、写 user；调用后写 assistant |
 
-一次请求内部流转（由 `MessageChatMemoryAdvisor` 驱动）：
+每完成一轮对话，持久化 1 条 user + 1 条 assistant = 2 条消息。
 
-1. `before()`：按 `conversationId` 取出历史 → 合并进 prompt（`SystemMessage` 提到最前）→ 把本轮 user 消息写入记忆；
-2. 调用模型生成回复；
-3. `after()`：把 assistant 回复写入记忆。
-
-因此**每完成一轮对话，持久化 1 条 user + 1 条 assistant = 2 条消息**。
-
-本项目装配（`ChatMemoryConfig`）：JDBC 的 `ChatMemoryRepository` 由 Spring AI 自动配置提供，我们只需把它包进 `MessageWindowChatMemory`：
+本项目装配（`ChatMemoryConfig`）：
 
 ```java
 @Bean
@@ -262,40 +573,27 @@ ChatMemory chatMemory(ChatMemoryProperties properties, ChatMemoryRepository repo
 }
 ```
 
-`ChatController` 里注册 `MessageChatMemoryAdvisor.builder(chatMemory).build()`，并在每次请求时通过 `ChatMemory.CONVERSATION_ID` 参数把会话 ID 传给 advisor。
+### 8.2 conversationId 设计
 
-### 7.2 conversationId 设计
-
-`conversationId` 是记忆的「分片键」，规则很简单：
-
-- **同一 ID = 共享上下文**：多轮请求带相同 ID，模型能看到之前聊过的内容；
-- **不同 ID = 完全隔离**：会话间互不串扰；
-- **不传 = 后端自动生成**：生成一个 UUID，在响应体 `conversationId` 字段返回；客户端应保存并在后续请求原样回传，才能续上对话。
-
-设计要点：
-
-- ID 是**普通字符串**，粒度由客户端决定——一个用户一个 ID、或一个话题一个 ID 均可；
-- 传参走 `ChatMemory.CONVERSATION_ID` 这个 advisor 参数，`ChatController` 原样透传；
-- 滑动窗口与过期清理都以 `conversationId` 为单位：每个会话各自维护窗口、各自计时过期。
+- **同一 ID = 共享上下文**；不同 ID = 完全隔离；
+- **不传 = 后端生成 UUID**，并在响应 `conversationId` 返回，客户端应保存并在后续请求回传；
+- `conversationId` 也是 OpenCode Go 的 `x-opencode-session` 值；
+- 记忆窗口和过期清理都按 `conversationId` 粒度执行。
 
 ```bash
-# 第一轮：拿到返回里的 conversationId
-curl 'http://localhost:8080/api/chat?message=推荐成都3日游'
+# 第一轮：拿到响应里的 conversationId
+curl "http://localhost:8081/api/chat?message=推荐成都3日游"
 
 # 第二轮：原样回传，续上上下文
-curl 'http://localhost:8080/api/chat?message=第2天想去熊猫基地&conversationId=<上一步的id>'
+curl "http://localhost:8081/api/chat?message=第2天想去熊猫基地&conversationId=<上一步的id>"
 ```
 
-### 7.3 持久化方案对比
+### 8.3 持久化与滑动窗口
 
-Spring AI 内置两种 `ChatMemoryRepository`：
+- `InMemoryChatMemoryRepository`：零依赖，但重启丢失、多实例不共享，仅适合测试/演示；
+- `JdbcChatMemoryRepository`：**本项目选择**，落库到 `SPRING_AI_CHAT_MEMORY`，跨重启保留、支持 H2/PostgreSQL。
 
-| 方案 | 优点 | 缺点 | 适用 |
-|---|---|---|---|
-| `InMemoryChatMemoryRepository` | 零依赖、快、无需配置 | 进程重启即丢，多实例不共享 | 演示、单元测试 |
-| `JdbcChatMemoryRepository` | 落库、跨重启保留、按方言适配 H2 / PostgreSQL 等 | 需要数据源与建表 | **本项目选择** |
-
-本项目用 JDBC：默认 **H2 文件库** `jdbc:h2:file:./data/travelhelper`（数据在 `data/`，重启不丢、离线可跑）；上生产连 **Neon/PostgreSQL** 时切 `neon` profile + `DATABASE_URL`。表为 Spring AI 标准表 `SPRING_AI_CHAT_MEMORY`：
+表结构：
 
 | 列 | 说明 |
 |---|---|
@@ -304,471 +602,306 @@ Spring AI 内置两种 `ChatMemoryRepository`：
 | `type` | `USER` / `ASSISTANT` / `SYSTEM` / `TOOL` |
 | `timestamp` | 写入时间 |
 
-建表由 `spring.ai.chat.memory.repository.jdbc.initialize-schema=always` 自动初始化。之所以从默认的 `embedded` 改成 `always`，是因为 `jdbc:h2:file:` 在运行时不被视为 embedded，默认模式会静默跳过建表、导致「表不存在」；H2 建表脚本非幂等，但 Spring AI 已内置 `continue-on-error=true`，重复启动时「已存在」的报错会被吞掉，跨重启不丢数据。
+建表由 `spring.ai.chat.memory.repository.jdbc.initialize-schema=always` 管理。H2 文件库 `jdbc:h2:file:` 不被视为 embedded，默认模式会跳过建表，因此必须设为 `always`；Spring AI 已设置 `continue-on-error=true`，重复启动不会因「表已存在」失败。
 
-> 若要用 Redis / MongoDB 等：Spring AI 1.1.x 未内置对应的 `ChatMemoryRepository`，需自行实现该接口。
+**上下文裁剪策略对比**
 
-### 7.4 滑动窗口 vs 摘要压缩（上下文裁剪策略）
+| 策略 | 优点 | 缺点 | 复杂度 |
+|---|---|---|---|
+| **滑动窗口（当前）** | 简单、成本确定、token 有界 | 早期关键信息会丢 | 低 |
+| 摘要压缩 | 保留语义 | 额外模型调用、可能失真 | 中 |
+| 向量检索 | 精准、长期保存 | 需要向量库/embedding | 高 |
+| 混合策略 | 效果最好 | 最复杂 | 很高 |
 
-多轮对话的上下文会无限增长、最终爆 token，必须裁剪。常见策略对比：
+当前使用 `MessageWindowChatMemory`，窗口大小 `travel-helper.memory.max-messages` 默认 20。
 
-| 策略 | 思路 | 优点 | 缺点 | 复杂度 |
-|---|---|---|---|---|
-| **滑动窗口** | 只保留最近 N 条 | 简单、成本确定、token 严格有界 | 最旧的消息（甚至关键早期信息，如目的地、人名）会丢 | 低 |
-| 摘要压缩 | 用 LLM 把旧消息压成摘要 | 保留语义、可读性强 | 需额外 LLM 调用（成本+延迟），可能引入摘要误差、丢细节 | 中 |
-| 向量检索 | 只召回与当前问题相关的历史 | 精准、历史可长期保存 | 需向量库 + embedding，实现复杂，可能漏掉跨话题依赖 | 高 |
-| 混合策略 | 组合上述（滑窗 + 检索 / 滑窗 + 摘要） | 各取所长、效果最好 | 最复杂、调参多 | 很高 |
+### 8.4 过期清理
 
-**本项目选择「滑动窗口」**：`MessageWindowChatMemory` 开箱即用、token 严格有界、零额外模型调用，契合当前单用户 / 短会话场景。窗口大小通过 `travel-helper.memory.max-messages`（默认 20）配置，**按会话粒度生效**。
+- 每天凌晨 2 点执行：`@Scheduled(cron = "0 0 2 * * *")`；
+- 取会话最后一条消息的 `timestamp`，早于 `now - expireDays` 天即删除；
+- 配置：`travel-helper.memory.expire-days`，默认 7 天；
+- 删除前记录 `conversationId / 最后活动时间 / 消息条数`；
+- `timestamp` 是 PostgreSQL 保留字，H2 下是普通列名，服务内部按方言解析列名。
 
-若未来要保留更长历史又不爆 token，可在滑窗之上叠加摘要压缩或向量检索——`ChatMemory` 接口留有扩展空间，替换或包装现有实现即可。
+### 8.5 记忆测试覆盖
 
-### 7.5 过期清理策略
+| 场景 | 测试类 |
+|---|---|
+| 同会话共享上下文 / 不同会话隔离 | `ChatMemoryExampleTest` |
+| 重启后持久化可读 | `ChatMemoryPersistenceTest` |
+| 滑动窗口裁剪 | `MessageWindowChatMemoryTest` |
+| 过期清理、日志、天数可配 | `ChatMemoryCleanupServiceTest` |
 
-长期不活跃的会话会定时清理，避免记忆表无限膨胀（见 `ChatMemoryCleanupService`）。
-
-- **触发**：每天凌晨 2 点，`@Scheduled(cron = "0 0 2 * * *")`（入口类已加 `@EnableScheduling`）；
-- **判定**：取该会话 `timestamp`（最后一条消息）的最大值，早于 `now - expireDays` 天即判定过期并删除；
-- **配置**：`travel-helper.memory.expire-days`（默认 7）；
-- **删前日志**：每删一个会话前先 `log.info` 记录 `conversationId / 最后活动时间 / 消息条数`，删完再汇总；
-- **跨库兼容**：`timestamp` 是 PostgreSQL 保留字、H2 下是普通列名，服务内部按方言解析列名，切换 Neon 无需改动。
-
-### 7.6 记忆系统测试方法
-
-记忆的正确性体现在「上文是否被带进下一次请求、会话是否隔离、重启是否保留、超窗是否遗忘、过期是否清理」。相关测试均 mock 掉真实 `ChatModel`，不发起外部调用：
-
-| 场景 | 验证点 | 测试类 |
-|---|---|---|
-| 单轮对话 | 无跨轮依赖，首个请求正常返回 | `ChatControllerTest` |
-| 多轮对话（依赖上文） | 第二轮 Prompt 里包含第一轮历史 | `ChatMemoryExampleTest.sameConversationIdSharesContext` |
-| 会话隔离 | 不同 `conversationId` 的上下文互不可见 | `ChatMemoryExampleTest.differentConversationIdsAreIsolated` |
-| 持久化（重启恢复） | 重建 DataSource 后消息仍能读回 | `ChatMemoryPersistenceTest` |
-| 滑动窗口 | 超窗丢最旧、恰好满窗全保留 | `MessageWindowChatMemoryTest` |
-| 过期清理 | 只删超期、删前有日志、天数可配 | `ChatMemoryCleanupServiceTest` |
-
-> 并发（多会话同时对话）目前尚未实现专项测试，可后续用多线程 + 不同 `conversationId` 并发压测补充。
+> 多会话并发对话的专项并发测试尚未补齐，可后续用多线程 + 不同 `conversationId` 压测。
 
 ---
 
-## 8. 已实现功能 / 待实现
+## 9. 用户偏好
 
-### 已实现 ✅
+目标：把「预算、节奏、同行人、忌口、兴趣、出发地、目的地」持久化，同一用户换会话仍可用。
 
-- 多角色 system prompt 切换（`travel-advisor` / `food-guide` / `translator`），提示词配置化
-- 同步一次性对话接口 `GET /api/chat`
-- 流式 SSE 对话接口 `GET /api/chat/stream`
-- 用户消息与偏好作为「数据」注入 `PromptTemplate`，防 prompt 注入
-- 联网搜索（Function Calling）：接入 Tavily，模型可自动查景点 / 攻略 / 实时信息
-- 天气工具（Open-Meteo，免 Key，全球当前天气 + 未来 3 天预报；支持中文城市名/坐标，见 §12）
-- 地图工具（高德 Web 服务，中国大陆 POI / 地理编码 / 逆地理编码，GCJ-02 坐标，见 §12）
-- 多轮对话记忆（`ChatMemory` + `MessageChatMemoryAdvisor`，按 `conversationId` 共享 / 隔离上下文；`JdbcChatMemoryRepository` 落库，H2 / Neon 持久化；`MessageWindowChatMemory` 滑动窗口 + 会话过期定时清理，详见 §7）
-- 单元测试（`@MockitoBean` mock 掉 `ChatModel`，测试接口非空 + 工具注册，无需真实调用大模型）
-- 记忆系统测试（会话共享 / 隔离 / 持久化 / 滑动窗口 / 过期清理，见 §7.6）
-- 用户偏好持久化（JPA + H2：主表 + 兴趣/忌口子表；PATCH 合并更新；聊天自动注入已保存偏好，见 §10）
-- 聊天后异步抽取偏好（`@Async` + 结构化输出，用户说「预算改成奢华了」后自动落库，见 §10.8）
-- 结构化输出（`/api/chat/plan` 的 `TripPlan`、偏好抽取的 `PreferenceExtraction`，基于 `BeanOutputConverter`）
-
-### 待实现 🚧
-
-- 更多专业工具：汇率、机票/酒店等结构化数据 API（如 `Amadeus`）
-- 认证鉴权（API Key / JWT）
-- 海外地图 POI（当前个人免费方案：高德仅中国大陆，海外地点走联网搜索）
-- 历史行程持久化（数据库）
-- 前端界面
-- Docker 化部署 / CI
-- 更完整的集成测试（用 WireMock 挡 OpenAI 协议模拟两轮工具调用）
-- 并发对话（多会话同时对话）的专项测试
-
----
-
-## 9. Spring AI 工具调用实战
-### 9.1 工具调用原理
-
-**一句话**：LLM 只能生成文本；「工具调用」本质是模型输出一段结构化的「我想调函数 X，参数是 Y」，**真正执行 X 的是我们自己的 Java 代码**，执行完再把结果塞回给模型，让它生成最终答复。
-
-在 Spring AI 里：
-
-1. 用 `@Tool` 标注方法、`@ToolParam` 标注参数。方法名就是工具名（也可用 `name` 覆盖），工具名 + 描述 + 参数 schema 会序列化进请求的 `tools` 字段发给模型。
-2. 用 `ChatClient.builder().defaultTools(webSearchTools).build()` 注册工具。
-3. 一轮「工具调用」的完整时序：
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant App as 你的代码
-    participant CM as ChatModel(OpenAiChatModel)
-    participant LLM as 大模型
-    participant Tool as 你的 @Tool 方法
-
-    App->>CM: call(Prompt 带 tools)
-    CM->>LLM: POST /chat/completions（含 tools 定义）
-    LLM-->>CM: assistant message 带 tool_calls[]
-    CM->>Tool: 按 name 找到 ToolCallback 反射调用
-    Tool-->>CM: 返回结果字符串
-    CM->>LLM: 结果作为 tool 角色消息回填，再次请求
-    LLM-->>CM: 最终文本回复
-    CM-->>App: ChatResponse
-```
-
-**最容易踩的架构事实**：上面这个「执行循环」住在 **`ChatModel` 内部**（Spring AI 1.1.x 的 `OpenAiChatModel` 持有 `ToolCallingManager`），**而不是 `ChatClient`**。所以：
-
-- `ChatClient` 上做的只是「组装 Prompt + 注册工具」；
-- 真正「收 tool_calls → 执行 → 回填 → 再收最终答复」是模型的行为；
-- 单测里 **mock `ChatModel` 只能断言「工具已注册并随 Prompt 传给模型」，测不了两轮执行**（本仓库 `toolCallingIsTriggered`、`travelQuestionReturnsAnswerAndRegistersSearchTool` 用的就是这个边界）。
-
-另外两点：
-
-- **模型可并行调用多个工具**：同一轮 assistant message 里可以有多个 `tool_calls`，模型会「多拿证据」而不是严格二选一。
-- `ToolCallingChatOptions.isInternalToolExecutionEnabled()` 默认 `true`；关掉后 ChatClient 不再自动执行，需要你手动调用 `.toolExecution()`。
-
-### 9.2 工具描述怎么写
-
-工具名 + `description` + 参数 `description` 是模型「要不要调、怎么调」的**唯一依据**（模型看不到你的方法体）。写描述就是写「给模型的说明书」。
-
-**原则**：
-
-1. **写清楚「什么时候该用」**：触发条件 + 能力边界，而不是只说「这是一个搜索」。
-2. **参数描述给示例和格式**：建议语言、取值范围、示例值都要有。
-3. **避免职责重叠**：多个工具能力撞车会让模型困惑、两边都调、多烧配额。
-4. **返回对 LLM 友好的文本**：`String`、接近自然语言，别丢原始 JSON 或整页正文。
-
-对比：
-
-| | 差 | 好 |
-|---|---|---|
-| description | 「搜索」 | 「联网搜索景点、攻略、实时信息等外部知识；返回相关网页的标题、摘要和链接」 |
-| 参数 | `keyword`（无描述） | 「搜索关键词，建议使用中文」 |
-
-**反面教材**：本仓库做过的 `searchRestaurant` 假工具，命名/描述和通用 `search` 重叠（「搜索当地餐厅、美食」），结果模型面对「推荐餐厅」**两个都调了**。这本身就是反模式——与其按领域堆一堆搜索工具让模型挑，不如一个通用 `search`，把领域意图写进 query（如 `search("成都 火锅店 推荐")`）。
-
-### 9.3 容错策略
-
-**总原则**：
-
-- 工具方法**永不抛异常**，永远 `catch` 返回可读文本（异常会打断 tool-calling 循环，同步路径直接 500）；
-- 重试要克制（按次计费的 API，每次重试都在烧额度）；
-- 区分「瞬时错误 / 确定性错误 / 空结果」。
-
-| 场景 | 重试？ | 降级 | 返回给 LLM |
-|------|--------|------|-----------|
-| 网络超时 | 重试 1 次，退避 | 备用源 / 放弃 | 「联网搜索超时，暂无法获取实时信息」 |
-| 429 限流 | 读 `Retry-After`，指数退避 1~2 次 | 备用源 / 缓存 | 「搜索服务限流，请稍后重试」 |
-| 5xx | 重试 1 次，退避 | 备用源 / 放弃 | 「搜索服务故障，无法获取结果」 |
-| 空结果 | **不机械重试**，改写 query 再试 1 次 | 换更宽泛词 | 「未找到相关内容」 |
-| 参数非法 | **不重试**（确定性错误） | 入口校验/兜底 | 「参数不合法，请提供有效关键词」 |
-
-**本项目落地**（`WebSearchTools` + `TavilyConfig`）：
-
-- **5s 超时**：只作用在 Tavily 这个 `RestClient` 上（独立 `@Bean`），不污染 LLM 客户端——否则同步对话会被限时 500；
-- **失败重试 2 次、间隔 1s**；
-- **空结果**返回「未找到与「xx」相关内容。」；
-- **最终失败**返回友好兜底文案，让模型如实说明而非编造；
-- **`log.warn` 记录每次失败原因**。
-
-何时上框架：只要重试 → Spring Retry / 手写循环即可；要「重试 + 熔断 + 限流 + 监控」成套、防重试风暴 → Resilience4j。
-
-### 9.4 排查「工具没被调用」
-
-按从易到难：
-
-1. **注册了吗？** 类加了 `@Component` 被扫描到、`defaultTools(...)` 传进去了吗；用的 `chatClient` 是不是注册工具的那个实例。
-2. **描述是否太模糊/重叠？** 模型不知道该用哪个，可能干脆不用（或乱用）。
-3. **模型支持 Function Calling 吗？** 换成不支持工具调用的模型/端点，模型只会聊天。
-4. **内部执行开关被关了吗？** `isInternalToolExecutionEnabled == false` 时不会自动执行。
-5. **问题真的需要工具吗？** 问「你好」不调工具是正常表现，不是 bug。
-6. **看请求侧**：断点/日志看 `Prompt.getOptions()`（`ToolCallingChatOptions.getToolCallbacks()`）里有没有这个工具；没有 → 注册问题，有 → 模型没选它，回到第 2 点。
-7. **看执行侧**：在 `@Tool` 方法入口打断点 + `log`，确认是否真的被反射调用（这步在 mock 模型下不可达，见 9.1）。
-8. **要看完整两轮执行**：用 WireMock 挡住 OpenAI 协议，返回「先 tool_calls、后最终回复」两轮响应。
-9. **模型「宁可编也不搜」**：靠 system prompt 铁律约束（本仓库已在 `travel-advisor` 里加了「实时信息必须先调搜索、搜不到就如实说明」）。
-
----
-
-## 10. 用户偏好（JPA + H2）
-
-目标：把「预算、节奏、同行人、忌口、兴趣、出发地、目的地」记在库里，同一用户换会话仍可用。
-
-### 10.1 表结构
+### 9.1 表结构
 
 | 表 | 说明 |
 |---|---|
 | `user_preference` | 一个用户一行，唯一键 `user_id` |
-| `user_preference_interest` | 兴趣（多值），主键 `(preference_id, interest)` |
-| `user_preference_dietary` | 忌口（多值），主键 `(preference_id, dietary)` |
+| `user_preference_interest` | 兴趣多值，主键 `(preference_id, interest)` |
+| `user_preference_dietary` | 忌口多值，主键 `(preference_id, dietary)` |
 
 单值字段：`departure_city`、`destination_city`、`pace`、`companion_type`、`adult_count`、`child_count`、`budget_level`、`budget_note`、`last_conversation_id`。
 
-枚举以 `VARCHAR` 存字符串（自动带 `check` 约束），不用 ORDINAL；空值统一为 `NULL`，空字符串不入库。
+枚举以 `VARCHAR` 存字符串（带 `check` 约束），不使用 ORDINAL；空值统一 `NULL`，空字符串不入库。
 
-### 10.2 为什么键是 user_id 而不是 conversationId
+### 9.2 为什么键是 userId 而不是 conversationId
 
-`conversationId` 是一次会话的标识，新开对话就变；用它当键会导致「换会话读不到偏好」，还会被 7 天记忆清理任务连带删除。`last_conversation_id` 只用于溯源。
+`conversationId` 是一次会话的标识，新开对话就变化；用它当键会导致换会话读不到偏好，还会被 7 天记忆清理任务连带删除。`last_conversation_id` 只用于溯源。
 
 身份来源（`UserIdentityResolver`）：
 
 1. 认证主体 `Principal`（接入 JWT 后即 `sub`）；
 2. `userId` 参数（仅 `travel-helper.auth.allow-user-id-param=true` 时，本地模拟多用户）；
-3. `travel-helper.auth.dev-user-id`（本地兜底）。
+3. `travel-helper.auth.dev-user-id` 兜底。
 
-上线时把 `dev-user-id` 置空、`allow-user-id-param` 设为 `false`。
+> 上线时把 `dev-user-id` 置空、`allow-user-id-param` 设为 `false`，避免客户端伪造 userId。
 
-### 10.3 更新语义：合并，不覆盖
+### 9.3 聊天自动保存偏好（异步抽取）
 
-`PATCH /api/preferences` 只写请求里出现的字段：
+每轮 `/api/chat`（含 stream）在拿到回复链路后触发异步抽取：
 
-| 输入 | 行为 |
-|---|---|
-| 标量 `null` | 不改（用户这轮没提） |
-| 集合 `null` | 不改 |
-| 集合 `[]` | 清空 |
-| 集合 `[a,b]` | 整体替换 |
-| `clearFields: ["budget"]` | 清空标量 |
-
-### 10.4 接口
-
-```powershell
-# 读取（没有记录返回空视图）
-curl.exe "http://localhost:8080/api/preferences"
-
-# 合并更新
-curl.exe -X PATCH "http://localhost:8080/api/preferences?conversationId=session-A" `
-  -H "Content-Type: application/json" `
-  -d '{"departureCity":"北京","destinationCity":"東京","pace":"RELAXED","budgetLevel":"COMFORT","interests":["美食"],"dietary":["不吃辣"]}'
-
-# 清空
-curl.exe -X DELETE "http://localhost:8080/api/preferences"
-```
-
-聊天接口新增可选 `userId` 参数；保存的偏好会以「数据」形式注入 user 消息，保持在 system prompt 之外。本次请求的 `prefs` 优先于已保存偏好。
-
-> Postman 集合：`postman/travel-helper.postman_collection.json`（12 个请求，含 GET / PATCH / POST 别名 / DELETE 与聊天示例）；使用说明见 `postman/README.md`。
-
-### 10.5 配置与建表
-
-- `spring-boot-starter-data-jpa` + 默认 H2 文件库；
-- `spring.jpa.hibernate.ddl-auto=update`（开发期）；生产建议 `validate` + Flyway；
-- `spring.jpa.open-in-view=false`；
-- 偏好表由 Hibernate 建；Spring AI 的 `SPRING_AI_CHAT_MEMORY` 仍由它自己的 `initialize-schema` 管理。
-
-### 10.6 查看 H2 数据（Web 控制台）
-
-已开启 H2 自带控制台（`application.yml` 的 `spring.h2.console`）：
-
-1. 启动应用后打开 `http://localhost:8080/h2-console`
-2. **JDBC URL** 填 `jdbc:h2:file:./data/travelhelper`
-3. **User / Password 都留空**（先把默认的 `sa` 删掉；本项目的库是用空用户名创建的）
-4. 点 Connect，即可在 SQL 窗口执行查询/更新，例如：
-   ```sql
-   SELECT * FROM USER_PREFERENCE;
-   SELECT * FROM USER_PREFERENCE_INTEREST;
-   SELECT * FROM SPRING_AI_CHAT_MEMORY ORDER BY "timestamp" DESC LIMIT 20;
-   ```
-
-说明：
-
-- 控制台跑在应用进程内，所以应用运行时也能直接连同一个文件库；
-- `web-allow-others: false` 只允许本机访问；它没有登录鉴权，**生产环境必须 `enabled: false`**；
-- 想用外部数据库工具（DBeaver 等）在应用运行时连同一个文件，需要把 URL 改成
-  `jdbc:h2:file:./data/travelhelper;AUTO_SERVER=TRUE`，否则文件会被应用独占。
-
-表/字段的中文注释由实体上的 Hibernate `@Comment` 生成：**新建的表会自动带上**。
-如果 `data/travelhelper.mv.db` 是早先建好的，`ddl-auto=update` 不会给已有列补注释，
-可以在控制台整段执行 `src/main/resources/db/comment-user-preference-h2.sql` 一次性补齐
-（偏好表是空表时，也可以直接 drop 掉让它重建）。
-
-### 10.7 测试
-
-| 场景 | 测试类 |
-|---|---|
-| 合并不抹掉未提字段 / `[]` 清空 / `clearFields` / 跨会话 / 用户隔离 / 版本递增 | `UserPreferenceServiceTest` |
-| 只输出已知字段、集合稳定排序 | `PreferencePromptRendererTest` |
-| 接口 GET/PATCH/DELETE + 聊天 Prompt 注入 | `UserPreferenceIntegrationTest` |
-| 聊天后异步抽取（预算 / 清空 / 集合 / 非法 JSON / 开关关闭） | `PreferenceExtractionServiceTest` |
-
-### 10.8 聊天自动保存偏好（异步抽取）
-
-默认开启。每轮 `/api/chat`（含 stream）返回后，后台异步执行：
-
-1. 按 `userId` 读取当前偏好，作为「当前状态」提供给抽取器；
-2. 调一次模型，输出 `PreferenceExtraction`（只含用户明确提到的字段，未提到为 null）；
+1. 按 `userId` 读取当前偏好作为「当前状态」；
+2. 调一次模型输出 `PreferenceExtraction`（仅包含用户明确提到的字段，未提到为 null）；
 3. 转成 `PreferencePatch` 合并入库。
 
 关键设计：
 
-- **开关**：`travel-helper.preference.extract-from-chat.enabled`（默认 `true`）；测试环境在 `src/test/resources/application.properties` 里关闭；
-- **线程池**：`AsyncConfig` 的 `preferenceExtractionExecutor`，单线程 + 有界队列，队列满丢最旧任务；不占用 Web 请求线程；
-- **best-effort**：模型返回非法 JSON、数据库并发冲突等只记日志，绝不影响聊天；
-- **不猜测**：模型没提到的字段返回 null，不会覆盖已有偏好；
-- **集合追加/删除**：要求模型结合当前偏好输出「完整列表」，避免只传新增项导致旧兴趣被清空；
+- **开关**：`travel-helper.preference.extract-from-chat.enabled`，默认 `true`；测试环境关闭；
+- **线程池**：`AsyncConfig.preferenceExtractionExecutor`，单线程 + 有界队列，队列满丢最旧任务；不占用 Web 请求线程；
+- **best-effort**：非法 JSON、DB 并发冲突等只记日志，不影响聊天主链路；
+- **不猜测**：未提到字段返回 null，不覆盖已有偏好；
+- **完整列表**：集合字段要求模型输出「完整列表」，避免只传新增项导致旧兴趣被清空；
 - **显式清空**：用户说「预算不设限」时输出 `clearFields: ["budget"]`。
 
-代价：每轮聊天多一次模型调用（异步，不影响回复延迟）。如果只想在用户明确提到偏好时抽取，可以后续加关键词预过滤或改成「按需触发」。
+代价：每轮聊天多一次模型调用（异步，不阻塞回复）。
 
----
+### 9.4 偏好测试
 
-## 11. 模型接入：OpenCode Go
-
-项目默认模型网关是 **OpenCode Go**（OpenAI 兼容，`deepseek-v4.1-flash`）。
-它走 `https://opencode.ai/inference/go/openai/v1/chat/completions`。
-
-### 11.1 准备 API Key
-
-1. 登录 [OpenCode Console](https://opencode.ai/console)，订阅 **Go**；
-2. 在 Console 的 API 页面创建 **personal API key**（`sk-...`）；
-3. 模型 ID 使用 `deepseek-v4.1-flash`。
-
-### 11.2 启动
-
-```powershell
-$env:OPENCODE_API_KEY = "sk-..."
-mvn spring-boot:run
-```
-
-### 11.3 配置（`application.yml`）
-
-```yaml
-spring:
-  ai:
-    openai:
-      api-key: ${OPENCODE_API_KEY}
-      base-url: https://opencode.ai/inference/go/openai
-      chat:
-        completions-path: /v1/chat/completions
-        options:
-          model: deepseek-v4.1-flash
-
-travel-helper:
-  chat:
-    session-header-enabled: true
-```
-
-拼出来的完整地址是：
-
-```
-https://opencode.ai/inference/go/openai/v1/chat/completions
-```
-
-### 11.4 关键点：`x-opencode-session`
-
-Go 通道强制要求每个对话带稳定的 `x-opencode-session` 头，否则返回 `400 MissingSessionID`。
-
-- `ChatSessionHeaderCustomizer.apply()` 会把 `conversationId` 作为该头的值；
-- `/api/chat/plan` 使用固定值 `plan`；
-- 开关是 `travel-helper.chat.session-header-enabled`，当前默认 `true`；
-- 如果换成不需要该头的网关（本地 mock、其他 OpenAI 兼容服务），把它设为 `false` 即可。
-
-### 11.5 模型能力
-
-| 模型 | 说明 |
+| 场景 | 测试类 |
 |---|---|
-| `deepseek-v4.1-flash` | ✅ 默认；chat-completions，支持 tools / structured output，Tavily 搜索正常 |
-| `gpt-6-luna` | ❌ 走 Responses API，当前 Spring AI 的 Chat Completions 客户端不兼容 |
-| `glm-5.3` / `kimi-k3` 等 | ✅ 只要是 chat-completions 模型，改 `options.model` 即可 |
-
-### 11.6 用量与注意事项
-
-- Go $10/月、Go Plus $40/月、Go Teams $20/人/月，有 **5 小时 / 每周 / 每月** 用量限制；
-- Key 没有 Go 权限时返回 `403 EntitlementError`；没有 Key 时返回 `401`；
-- Go 主要面向 coding agent 流量，旅行助手属于借用通用接口，配额与合规请自行评估。
-
-### 11.7 换成其他 OpenAI 兼容网关
-
-如果以后要换回任意 OpenAI 兼容服务（或本地 mock），只需要改三处：
-
-```yaml
-spring.ai.openai.api-key: <新 Key>
-spring.ai.openai.base-url: <新 base-url>
-spring.ai.openai.chat.options.model: <新模型>
-travel-helper.chat.session-header-enabled: false   # 不需要 x-opencode-session 时关闭
-```
-
-代码不需要改动。
+| 合并不抹字段 / `[]` 清空 / `clearFields` / 跨会话 / 用户隔离 / 版本递增 | `UserPreferenceServiceTest` |
+| 只输出已知字段、集合稳定排序 | `PreferencePromptRendererTest` |
+| GET/PATCH/POST/DELETE + 聊天 Prompt 注入 | `UserPreferenceIntegrationTest` |
+| 异步抽取：预算 / 清空 / 集合 / 非法 JSON / 开关关闭 | `PreferenceExtractionServiceTest` |
 
 ---
 
-## 12. 天气与地图工具
+## 10. 结构化行程 TripPlan
 
-> **个人非商用项目**：Open-Meteo 免费额度仅限非商业用途；高德个人免费额度也仅限非商业用途。商用请自行购买授权。
+`TripPlan` 是结构化输出目标类型（`com.travelhelper.dto.TripPlan`）：
 
-### 12.1 选型
+```java
+public record TripPlan(
+        String destination,
+        Integer days,
+        List<String> attractions,
+        List<WeatherInfo> weather,
+        List<PoiInfo> pois
+) {
+    public record WeatherInfo(String date, String weather,
+                              Double tempMin, Double tempMax, String wind) {}
 
-| 能力 | 服务 | 免费额度 | Key | 覆盖 |
-|---|---|---|---|---|
-| 天气 | Open-Meteo | 10,000 次/天（非商用） | ❌ 不需要 | 全球 |
-| 地图 | 高德 Web 服务 | 个人认证：基础 LBS 15 万/月、搜索 5,000/月 | ✅ `AMAP_KEY` | 中国大陆 |
-| 海外地点 | Tavily `search` | 见 Tavily 套餐 | ✅ `TAVILY_API_KEY` | 全球（网页信息） |
-
-高德不覆盖海外 POI；模型遇到「东京 / 浅草寺」时改用 `search` 联网搜索。天气则用 Open-Meteo，全球可用。
-
-### 12.2 配置
-
-```yaml
-open-meteo:
-  base-url: https://api.open-meteo.com
-
-amap:
-  key: ${AMAP_KEY:}
-  base-url: https://restapi.amap.com
+    public record PoiInfo(String name, String address,
+                          String type, String location) {}
+}
 ```
+
+`/api/chat/trip-plan` 的处理方式：
+
+1. 使用 `tripPlanChatClient`（注册天气/地图/`search` 工具，不挂记忆 advisor）；
+2. 注入 `travel-helper.roles.trip-plan` 系统提示词，要求模型先调用工具，再综合结果；
+3. 调用 `.entity(TripPlan.class)`，由 Spring AI 的 `BeanOutputConverter` 完成 JSON Schema 约束与反序列化；
+4. 系统提示词要求只输出 JSON、不编造、工具失败时对应数组为空。
+
+系统提示词要点：
+
+- 从问题中识别目的地和天数（未说明时给合理默认值，如 3 天）；
+- 查天气调用 `getWeather(city)`（海外建议 `Tokyo, JP`）或 `getWeatherByCoordinates`；
+- 中国大陆 POI 用 `searchPOI(keyword, city)`；泛词必须带 city；海外 POI 用 `search`；
+- `weather` / `pois` 必须来自工具结果；工具失败或无数据时输出 `[]`。
+
+测试验证：
+
+- `ChatControllerOpenCodeTest.tripPlanEndpointReturnsWeatherAndPois`：`/api/chat/trip-plan` 返回 `weather` / `pois` 嵌套字段；
+- `ChatControllerOpenCodeTest.tripPlanPromptRegistersToolCallbacksAndTripPlanSystemPrompt`：trip-plan 客户端注册正确工具，并带 `TripPlan` 系统提示词。
+
+---
+
+## 11. 测试
+
+### 11.1 自动化测试
+
+通常测试均 mock 掉 `ChatModel`，不真实调用大模型；天气/地图/搜索的 HTTP 用 `MockRestServiceServer` 拦截。
+
+推荐运行核心用例（应用运行时也可执行，使用内存 H2）：
 
 ```powershell
-$env:AMAP_KEY = "你的高德 Web 服务 Key"
+$env:JAVA_HOME = "C:\Users\zhangzhihong\enviroment\jdk-21"
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+$env:OPENCODE_API_KEY = "test-key"
+
+mvn -B -Dtest="ChatControllerOpenCodeTest,AmapToolsTest,WeatherToolsTest" test
 ```
 
-> 高德 Key 类型选「Web 服务」，不要用 JS API Key；Key 只放后端。
+当前核心用例结果：
 
-### 12.3 工具清单
+| 测试类 | 数量 | 覆盖 |
+|---|---:|---|
+| `ChatControllerOpenCodeTest` | 6 | OpenCode 会话头、异步偏好触发、工具注册、`/trip-plan`、SSE 流式输出 |
+| `AmapToolsTest` | 9 | POI、泛词 `types`、前 3 条、海外提示、地理编码、缺 Key、QPS 重试 |
+| `WeatherToolsTest` | 5 | 地理编码/预报分域名、坐标天气、未知城市、重名消歧、HTTP 500 兜底 |
 
-| 工具 | 作用 | 覆盖 |
+不依赖文件库的其他测试类：
+
+```text
+PreferenceExtractionServiceTest / UserPreferenceServiceTest / PreferencePromptRendererTest /
+UserPreferenceIntegrationTest / WebSearchToolsTest / MessageWindowChatMemoryTest /
+ChatMemoryExampleTest / ChatMemoryPersistenceTest / ChatMemoryCleanupServiceTest
+```
+
+> `ChatControllerTest` 和 `DatasourceSmokeTest` 使用 `./data/travelhelper` 文件库；应用运行时 H2 文件被锁，全量 `mvn test` 前需先停止应用。
+
+完整测试矩阵见 [docs/test-plan.md](docs/test-plan.md)。
+
+### 11.2 Postman 对话测试
+
+导入 `travel_helper_backend/postman/travel-helper.postman_collection.json`，确认 `baseUrl=http://localhost:8081`。这些请求会真实调用模型和工具，消耗 OpenCode Go / Tavily / 高德配额。
+
+**基础与偏好（01~11）**
+
+| # | 请求 | 验证点 |
 |---|---|---|
-| `getWeather` | 城市名 → 当前天气 + 未来 3 天 | 全球；中文名优先，海外建议英文名 |
-| `getWeatherByCoordinates` | 经纬度 → 当前天气 + 未来 3 天 | 全球（WGS-84） |
-| `searchPlace` | 关键词 → POI 名称/地址/坐标 | 中国大陆（GCJ-02） |
-| `geocodeAddress` | 结构化地址 → 坐标 | 中国大陆（GCJ-02） |
-| `reverseGeocode` | 坐标 → 地址 | 中国大陆（GCJ-02） |
+| 01~07 | `/api/preferences` GET/POST/PATCH/DELETE | 空视图、合并更新、`clearFields`、多值清空、删除 204 |
+| 08 | 聊天（自动注入偏好） | 先执行 02/03 后，Prompt 带入已保存偏好 |
+| 09 | 聊天（`prefs` 临时偏好） | 临时偏好生效但不写回库 |
+| 10 | 聊天（`userId=alice`） | 用户与会话隔离 |
+| 11 | `/api/chat/stream` | SSE 逐块输出 |
 
-### 12.4 注意
+**对话式工具与结构化行程（12~21，带 Tests 断言）**
 
-- 天气用 **WGS-84**，高德用 **GCJ-02**；混用时要做坐标转换。
-- Open-Meteo 中文 2 字城市名可能匹配不稳：工具会先用 `language=zh`、再用 `en`，并按人口取最大结果；海外建议直接传 `Tokyo`。
-- 建议加缓存：天气 10–30 分钟，POI/地理编码 7–30 天。
-- 高德免费额度有限（搜索 5,000/月），不要每轮聊天都查；模型按需调用。
-- 海外地点不要调高德，直接 `search`。
+| # | 对话 / 请求 | 预期 |
+|---|---|---|
+| 12 | 北京今天天气怎么样？ | 调用 `getWeather`，回复天气/温度 |
+| 13 | 故宫在哪里？ | 调用 `searchPOI`，返回地址 + GCJ-02 坐标 |
+| 14 | 北京有什么好吃的？ | 调用 `searchPOI("好吃的","北京")`，`types=050000` |
+| 15 | 东京浅草寺在哪里？ | 高德不覆盖海外，模型改用 `search` |
+| 16 | `/api/chat/trip-plan?message=成都3天怎么玩？` | 返回 `TripPlan`，`weather`/`pois` 有值 |
+| 17 | `/api/chat/trip-plan?message=东京3天怎么玩？` | 返回 `TripPlan`，海外 POI 走 `search` |
+| 18 | 我叫小明，我喜欢吃火锅 | 多轮记忆第 1 轮 |
+| 19 | 我刚才说我叫什么名字？喜欢吃什么？ | 同会话能回忆「小明」「火锅」 |
+| 20 | `/api/chat/plan?message=成都3日游` | 旧版纯结构化输出 |
+| 21 | `/api/chat?message=你好&role=bad-role` | 返回 400 |
+
+> 未配置 `AMAP_KEY` 时地图工具返回提示；未配置 `TAVILY_API_KEY` 时海外搜索用例会降级/失败。
 
 ---
 
-## 延伸阅读
+## 12. 项目结构
 
-- [Spring AI 结构化输出与用户偏好系统实战](docs/spring-ai-structured-output-and-user-preferences.md)：从 `OutputConverter` / `BeanOutputConverter` 到偏好表设计、异步抽取与兜底的完整长文。
+```text
+travel_helper/
+├── README.md
+├── docs/
+│   └── test-plan.md                                      # 测试方案
+└── travel_helper_backend/
+    ├── pom.xml
+    ├── postman/
+    │   ├── README.md
+    │   └── travel-helper.postman_collection.json         # 22 个请求（含对话测试）
+    └── src/
+        ├── main/java/com/travelhelper/
+        │   ├── TravelHelperApplication.java
+        │   ├── config/                                   # 模型/会话头/记忆/偏好抽取/HTTP 客户端配置
+        │   ├── controller/
+        │   │   ├── ChatController.java                   # 聊天、SSE、TripPlan
+        │   │   └── UserPreferenceController.java         # 偏好 CRUD
+        │   ├── dto/TripPlan.java
+        │   ├── memory/                                   # 过期会话清理
+        │   ├── preference/                               # 实体/仓库/服务/抽取/Patch/View
+        │   └── tools/
+        │       ├── WebSearchTools.java                   # Tavily search
+        │       ├── TimeTools.java
+        │       ├── WeatherTools.java                     # Open-Meteo 天气
+        │       └── AmapTools.java                        # 高德 POI/地理编码
+        ├── main/resources/
+        │   ├── application.yml
+        │   ├── application-neon.yml
+        │   └── db/comment-user-preference-h2.sql
+        └── test/java/com/travelhelper/                   # 单元/集成测试
+```
 
 ---
 
-## 附录：开发笔记 / Notes & Lessons Learned
+## 13. 已知限制与 Roadmap
 
-### 1. Spring AI 核心概念
+### 已知限制
 
-#### 1.1 `.call()` vs `.stream()`
+1. 高德个人免费版仅覆盖中国大陆；海外 POI 没有结构化坐标，只能通过 `search` 获取网页信息。
+2. Open-Meteo 与高德个人免费额度仅限**非商业用途**；商用需自行购买授权。
+3. 高德个人 QPS 较低；工具内已做 2 次退避重试，但没有全局限速、缓存或多实例分布式限流。
+4. 记忆采用滑动窗口，较早的关键信息可能被遗忘。
+5. 偏好抽取是异步 best-effort；并发冲突时本次放弃，下一轮再抽。
+6. `/api/chat/trip-plan` 依赖模型按提示词调用工具；工具失败时对应数组为空。
+7. H2 文件库在应用运行时被独占，全量测试需先停应用。
+8. 未接入认证鉴权；开发期 `userId` 参数可被伪造，上线前必须关闭。
+
+### Roadmap
+
+- [ ] 认证鉴权（JWT / API Key）
+- [ ] 汇率、机票、酒店等结构化数据工具
+- [ ] 海外地图 POI 方案
+- [ ] 历史行程持久化
+- [ ] 高德全局限流/缓存
+- [ ] 前端界面
+- [ ] Docker 化部署 / CI
+- [ ] WireMock 模拟完整两轮工具调用链路
+- [ ] 多会话并发压测
+
+---
+
+## 14. 常见问题排查
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| `unclosed string literal`、`source 8 不支持文本块` | Maven/IDEA 使用了 JDK 8；切换 JDK 21 |
+| 请求 8080 无响应 | 当前端口是 `8081`，见 `application.yml` 的 `server.port` |
+| 日志出现 `404 Not Found {"error":true,"reason":"Not Found"}` | Open-Meteo 地理编码用了错误域名；确认 `geocoding-base-url=https://geocoding-api.open-meteo.com` 并重启 |
+| `/api/chat/stream` 报 `AsyncRequestTimeoutException` | 旧版 SSE 默认 30 秒超时；当前已改为 3 分钟并正确处理超时/断开，确认已重启应用 |
+| 报 `400 MissingSessionID` | OpenCode Go 需要 `x-opencode-session`；确认 `travel-helper.chat.session-header-enabled=true` |
+| 高德返回「未找到」 | 海外地点请用 `search`；国内泛词请带上城市；确认 `AMAP_KEY` 是 Web 服务 Key 且有额度 |
+| 高德返回 QPS 超限 | 工具已自动重试 2 次；仍失败请稍后再试或减少调用频率 |
+| Postman 中 URL 显示 `{{baseUrl}}` 未替换 | 重新导入最新集合，或手动确认 Collection Variables 中 `baseUrl=http://localhost:8081` |
+| 全量测试 H2 文件被锁 | 先停止正在运行的 Spring Boot 应用；或只跑内存 H2 的核心测试 |
+| `application.yml` 中文 key 取不到值 | Spring 配置 key 一律用英文（如 `travel-advisor`），中文只放 value |
+
+---
+
+## 15. 开发笔记
+
+### 15.1 `.call()` vs `.stream()`
 
 | 维度 | `.call()` | `.stream()` |
-|------|-----------|-------------|
+|---|---|---|
 | 返回类型 | `CallResponseSpec` | `StreamResponseSpec` |
 | 最终结果 | `String` / 对象 | `Flux<String>` |
 | 阻塞行为 | 同步阻塞，等完整结果 | 非阻塞，逐块返回 |
 | 首字延迟 | 高 | 低 |
 | 底层 HTTP | 普通 POST | `stream=true` + SSE |
-| 适用场景 | 短回复、后台任务 | 长回复、打字机效果 |
+| 适用场景 | 短回复、后台任务、结构化输出 | 长回复、打字机效果 |
 
-**注意**：调用 `.call()` 或 `.stream()` 本身不触发模型执行，真正的调用发生在 `.content()` / `.chatResponse()` / `.entity()` 时。
+> 调用 `.call()` / `.stream()` 本身不触发模型执行，真正调用发生在 `.content()` / `.chatResponse()` / `.entity()` 时。
 
-#### 1.2 `PromptTemplate` vs 拼字符串
+### 15.2 `PromptTemplate` vs 拼字符串
 
-**拼字符串的问题**：
-
-- 可读性差，变量一多就乱
-- 容易漏空格
-- 无类型检查，变量名写错只有运行时才发现
-- 无法复用
-
-**用 `PromptTemplate`**：
+拼字符串可读性差、易漏空格、无复用；本项目用固定 `PromptTemplate`，把用户消息与偏好作为**数据变量**传入，不把不可信文本拼进 system prompt：
 
 ```java
 PromptTemplate template = new PromptTemplate("请用{language}回答：{question}");
@@ -778,47 +911,61 @@ Prompt prompt = template.create(Map.of(
 ));
 ```
 
-#### 1.3 什么是 Function Calling？
+### 15.3 工具调用原理
 
-LLM 本身只能生成文本，无法获取实时信息（天气、汇率、数据库内容）。Function Calling 让 LLM 能「决定调用哪个函数、传什么参数」，但**实际执行由你的 Java 代码完成**。
+- LLM 只能生成文本；「工具调用」是模型输出结构化的 `tool_calls`，由 `OpenAiChatModel` 内的 `ToolCallingManager` 执行我们的 `@Tool` 方法，再把结果回填给模型；
+- `ChatClient` 负责组装 Prompt + 注册工具；执行循环在 `ChatModel` 内部；
+- 单测中 mock `ChatModel` 只能断言「工具已注册并随 Prompt 传给模型」，无法模拟完整两轮执行；完整链路可用 WireMock 模拟 OpenAI 协议；
+- 模型可能在同一轮并行调用多个工具。
 
-- LLM 负责**决策**
-- 你的方法负责**执行**
+### 15.4 工具描述怎么写
 
-#### 1.4 Tool 的注意事项
+1. 写清「什么时候该用」+ 能力边界；
+2. 参数给示例、格式和必填/可选说明；
+3. 避免职责重叠；反例：曾做过与 `search` 重叠的 `searchRestaurant`，模型会两个都调，浪费配额；
+4. 返回简洁、接近自然语言的文本，避免原始 JSON 或整页正文。
 
-| 问题 | 结论 |
-|------|------|
-| 工具能抛异常吗 | 能，但不推荐；内部 catch 返回友好文本更可控 |
-| 返回格式有要求吗 | 推荐 String，简洁、接近自然语言；避免原始 JSON |
-| 工具重名会怎样 | 会冲突，可能报错或覆盖；方法名不同或用 `name` 显式指定 |
+### 15.5 排查工具没被调用
 
-#### 1.5 Search API
+按顺序检查：
 
-- 选了：**Tavily**
-- 免费额度：**1000 credit/月**（basic 搜索 1 credit/次、advanced 2 credit/次），**无需信用卡**
-- 返回结构关键字段：`results[].title / url / content`（核心，喂给 LLM）；`score`（排序 + 去重）；`answer`（可选，本次未用）；`raw_content`（整页正文，默认丢弃）
-- 踩坑：
-  - `raw_content` 是 token 黑洞 → `include_raw_content=false`，只取 `content` 摘要
-  - `query` 与 `language` 语言要一致（中文查询 + `language: zh`），召回才准
-  - 同域名结果会重复 → 按域名去重、只留 `score` 最高的一条
-  - 中文通用内容可用，但大陆长尾（门票/开放时间/本地新闻）召回偏弱 → 必要时用百度（SerpAPI `engine=baidu`）兜底
+1. 类是否被 `@Component` 扫描、是否注册进当前 `ChatClient` 的 `defaultTools(...)`；
+2. 工具描述是否模糊或与其他工具重叠；
+3. 模型是否支持 Function Calling；
+4. `isInternalToolExecutionEnabled` 是否被关闭；
+5. 问题是否真的需要工具（问「你好」不调工具正常）；
+6. 看 `Prompt.getOptions()` 中 `ToolCallingChatOptions.getToolCallbacks()` 是否包含目标工具；
+7. 在 `@Tool` 方法入口打日志/断点，确认是否被反射调用；
+8. 必要时在 system prompt 加「实时信息必须先查工具、搜不到如实说明」的约束。
 
-### 今日小结（2026-10-08）
+### 15.6 OpenCode Go 模型说明
 
-- 修复 ChatClient 单元测试：工具执行循环在 **ChatModel 内部**（`OpenAiChatModel` 持有 `ToolCallingManager`）而非 ChatClient，mock 模型无法模拟两轮回路 → 改为断言「工具已注册并随 Prompt 传给模型」
-- 完善 README：项目简介 / 技术栈 / 架构图 / 运行 / 环境变量 / API / 功能清单
-- 接入 Tavily 联网搜索：`config/TavilyProperties` + `tools/WebSearchTools`，注册进 `ChatController` 的 ChatClient
-- `WebSearchTools.format()` 优化：按域名去重 + 摘要按「码点安全 + 句末断句」截断（250 字）
+| 模型 | 说明 |
+|---|---|
+| `deepseek-v4.1-flash` | ✅ 默认；chat-completions，支持 tools / structured output |
+| `gpt-6-luna` | ❌ 走 Responses API，当前 Chat Completions 客户端不兼容 |
+| `glm-5.3` / `kimi-k3` 等 | ✅ 只要是 chat-completions 模型，改 `options.model` 即可 |
 
-### 遇到的问题
+注意：
 
-#### 中文 key 在 Spring 配置里不可靠
+- Go 通道强制要求 `x-opencode-session`；
+- Key 没有 Go 权限返回 `403 EntitlementError`，没有 Key 返回 `401`；
+- 配额与合规请以 OpenCode 官方说明为准。
 
-`application.yml` 中的中文 key（如 `旅游顾问:`）在用 `Environment.getProperty()` 查询时，只有第一个能命中，其他返回 `null`。
+### 15.7 换成其他 OpenAI 兼容网关
 
-**原因**：Spring 的 PropertySource 底层是 String 匹配，中文涉及 UTF-8 编解码，不同配置源处理不一致。
+只需改配置，无需改代码：
 
-**解决**：配置 key 一律用英文（`travel-advisor`、`food-guide`），中文只放在 value 里。
+```yaml
+spring.ai.openai.api-key: <新 Key>
+spring.ai.openai.base-url: <新 base-url>
+spring.ai.openai.chat.options.model: <新模型>
+travel-helper.chat.session-header-enabled: false   # 不需要 x-opencode-session 时关闭
+```
 
 ---
+
+## 16. 延伸阅读
+
+- [测试方案 docs/test-plan.md](docs/test-plan.md)：自动化测试矩阵、接口手工用例、Postman 顺序与验收标准。
+- [Postman 使用说明](travel_helper_backend/postman/README.md)：集合导入、变量、请求清单与 curl 示例。

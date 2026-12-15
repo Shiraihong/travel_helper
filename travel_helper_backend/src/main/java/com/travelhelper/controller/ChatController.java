@@ -3,6 +3,8 @@ package com.travelhelper.controller;
 import java.security.Principal;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.travelhelper.config.ChatProperties;
 import com.travelhelper.config.ChatSessionHeaderCustomizer;
@@ -30,6 +32,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
 
@@ -38,9 +41,14 @@ public class ChatController {
 
     private static final Logger log = LoggerFactory.getLogger(ChatController.class);
 
+    /** SSE 超时时间：模型 + 多轮工具调用可能超过默认 30 秒，给足 3 分钟。 */
+    private static final long SSE_TIMEOUT_MS = 180_000L;
+
     private final ChatClient chatClient;
     /** 结构化输出示例专用：不带工具 / 记忆 advisor 的纯净客户端，避免 memory 要 conversationId、工具调用干扰 JSON 解析。 */
     private final ChatClient plainChatClient;
+    /** 结构化行程规划专用：注册天气/地图/联网搜索工具，不挂记忆 advisor。 */
+    private final ChatClient tripPlanChatClient;
     private final ChatProperties chatProperties;
     private final ChatSessionHeaderCustomizer chatSessionHeaderCustomizer;
     private final UserPreferenceService preferenceService;
@@ -72,6 +80,10 @@ public class ChatController {
                 .build();
         // 结构化输出示例专用：纯净客户端
         this.plainChatClient = ChatClient.builder(chatModel).build();
+        // 结构化行程规划：只带天气/地图/联网搜索工具，不带记忆 advisor
+        this.tripPlanChatClient = ChatClient.builder(chatModel)
+                .defaultTools(weatherTools, amapTools, webSearchTools)
+                .build();
         this.chatProperties = chatProperties;
         this.chatSessionHeaderCustomizer = chatSessionHeaderCustomizer;
         this.preferenceService = preferenceService;
@@ -123,18 +135,104 @@ public class ChatController {
         // 流式回复不等模型结束，先异步抽偏好（不影响当前 SSE）
         triggerPreferenceExtraction(resolvedUserId, sessionId, message);
 
-        SseEmitter emitter = new SseEmitter();
-        stream.subscribe(
-                chunk -> {
-                    try {
-                        emitter.send(chunk);
-                    } catch (Exception e) {
-                        emitter.completeWithError(e);
-                    }
-                },
-                emitter::completeWithError,
-                emitter::complete);
+        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+        AtomicBoolean closed = new AtomicBoolean(false);
+        AtomicReference<Disposable> subscription = new AtomicReference<>();
+
+        // 超时/断开时取消上游订阅，避免模型继续跑、也避免之后重复写已关闭的响应
+        emitter.onTimeout(() -> {
+            if (closed.compareAndSet(false, true)) {
+                log.warn("SSE 超时：conversationId={}", sessionId);
+                disposeQuietly(subscription.get());
+                try {
+                    emitter.send(SseEmitter.event().name("error").data("回复超时，请稍后重试。"));
+                } catch (Exception e) {
+                    log.debug("SSE 超时后发送错误事件失败：{}", e.toString());
+                }
+                tryCompleteQuietly(emitter);
+            }
+        });
+        emitter.onError(e -> {
+            if (closed.compareAndSet(false, true)) {
+                log.warn("SSE 连接异常：conversationId={}, 原因={}", sessionId, e.toString());
+                disposeQuietly(subscription.get());
+            }
+        });
+        emitter.onCompletion(() -> {
+            closed.set(true);
+            disposeQuietly(subscription.get());
+        });
+
+        Disposable disposable = stream.subscribe(
+                chunk -> sendSseChunk(emitter, chunk, closed, subscription, sessionId),
+                error -> failSse(emitter, error, closed, subscription, sessionId),
+                () -> completeSse(emitter, closed));
+        subscription.set(disposable);
+        // 极快完成时 onCompletion 可能早于 subscription.set 执行
+        if (closed.get()) {
+            disposeQuietly(disposable);
+        }
         return emitter;
+    }
+
+    /** 推送一个 SSE 文本块；客户端断开/超时后静默停止，不再触发异常处理栈。 */
+    private void sendSseChunk(SseEmitter emitter, String chunk, AtomicBoolean closed,
+                              AtomicReference<Disposable> subscription, String conversationId) {
+        if (closed.get()) {
+            return;
+        }
+        try {
+            emitter.send(SseEmitter.event().data(chunk));
+        } catch (Exception e) {
+            if (closed.compareAndSet(false, true)) {
+                log.warn("SSE 推送失败（客户端可能已断开）：conversationId={}, 原因={}",
+                        conversationId, e.toString());
+                disposeQuietly(subscription.get());
+                tryCompleteQuietly(emitter);
+            }
+        }
+    }
+
+    /** 上游正常结束：只 complete 一次。 */
+    private void completeSse(SseEmitter emitter, AtomicBoolean closed) {
+        if (closed.compareAndSet(false, true)) {
+            tryCompleteQuietly(emitter);
+        }
+    }
+
+    /** 上游异常：给客户端发送一个 error 事件后正常结束连接，避免容器再抛 AsyncRequestTimeout/IO 异常。 */
+    private void failSse(SseEmitter emitter, Throwable error, AtomicBoolean closed,
+                         AtomicReference<Disposable> subscription, String conversationId) {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        log.warn("SSE 流式回复失败：conversationId={}, 原因={}", conversationId, error.toString());
+        disposeQuietly(subscription.get());
+        try {
+            emitter.send(SseEmitter.event().name("error").data("回复生成失败，请稍后重试。"));
+        } catch (Exception e) {
+            log.debug("SSE 发送错误事件失败：{}", e.toString());
+        }
+        tryCompleteQuietly(emitter);
+    }
+
+    private void tryCompleteQuietly(SseEmitter emitter) {
+        try {
+            emitter.complete();
+        } catch (Exception e) {
+            log.debug("SSE 完成连接失败（连接可能已关闭）：{}", e.toString());
+        }
+    }
+
+    private void disposeQuietly(Disposable disposable) {
+        if (disposable == null || disposable.isDisposed()) {
+            return;
+        }
+        try {
+            disposable.dispose();
+        } catch (Exception e) {
+            log.debug("取消 SSE 上游订阅失败：{}", e.toString());
+        }
     }
 
     /**
@@ -158,6 +256,20 @@ public class ChatController {
         log.info("结构化输出 解析对象：{}", plan);
 
         return plan;
+    }
+
+    /**
+     * 结构化行程规划：先让模型调用 WeatherTools / AmapTools（海外 POI 走 search），
+     * 再综合工具结果，用 .entity(TripPlan.class) 返回对象（含 weather / pois）。
+     *   GET /api/chat/trip-plan?message=成都3天怎么玩
+     */
+    @GetMapping(value = "/api/chat/trip-plan", produces = MediaType.APPLICATION_JSON_VALUE)
+    public TripPlan tripPlan(@RequestParam String message) {
+        ChatClient.ChatClientRequestSpec spec = tripPlanChatClient.prompt()
+                .system(systemPrompt("trip-plan"))
+                .user(message);
+        spec = chatSessionHeaderCustomizer.apply(spec, "trip-plan");
+        return spec.call().entity(TripPlan.class);
     }
 
     /** 从 ChatResponse 里取出模型的原始文本内容。 */

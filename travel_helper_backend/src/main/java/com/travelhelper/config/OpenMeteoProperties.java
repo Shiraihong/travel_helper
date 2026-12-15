@@ -9,6 +9,8 @@ import org.springframework.stereotype.Component;
 public class OpenMeteoProperties {
 
     private String baseUrl = "https://api.open-meteo.com";
+    /** 地理编码是独立域名：预报在 api.open-meteo.com，城市搜索在 geocoding-api.open-meteo.com。 */
+    private String geocodingBaseUrl = "https://geocoding-api.open-meteo.com";
 
     public String getBaseUrl() {
         return baseUrl;
@@ -16,5 +18,13 @@ public class OpenMeteoProperties {
 
     public void setBaseUrl(String baseUrl) {
         this.baseUrl = baseUrl;
+    }
+
+    public String getGeocodingBaseUrl() {
+        return geocodingBaseUrl;
+    }
+
+    public void setGeocodingBaseUrl(String geocodingBaseUrl) {
+        this.geocodingBaseUrl = geocodingBaseUrl;
     }
 }
